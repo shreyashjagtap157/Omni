@@ -51,7 +51,7 @@ mod tests {
     // Test boolean operations
     #[test]
     fn test_not_true() {
-        assert!(!true);
+        assert_eq!(!true, false);
     }
 
     #[test]
