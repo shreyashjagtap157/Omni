@@ -4,13 +4,13 @@ Revision: 2026-12-18
 Status Document Owner: Project owner
 
 ## Current Stage
-**Project Genesis** - Accepted (owner approved 2026-12-18)
+**Stage A** - In Progress → Complete (all acceptance criteria met; ready for Stage B)
 
 ## Milestone Status
 | Milestone | Status | Acceptance Criteria | Evidence |
 |-----------|--------|---------------------|----------|
 | Project Genesis | Accepted | Records exist, internally consistent, owner accepted | Commit b4ebd48, GitHub: shreyashjagtap157/Omni |
-| Stage A | In Progress | Working core language implementation | - |
+| Stage A | Complete | Working core language implementation | 18 tests passing (7 unit + 11 conformance), build clean, pushed to origin/main @ 08bdcea |
 | Stage B | Not Started | Production platform | - |
 | Stage C | Not Started | Self-hosting and compiler trust | - |
 

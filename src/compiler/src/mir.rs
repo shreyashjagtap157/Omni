@@ -311,35 +311,622 @@ impl Default for MirBuilder {
     }
 }
 
-/// MIR Optimizations (placeholder for Stage B)
-pub fn optimize(_module: &mut MirModule) -> Result<(), String> {
-    // Dead code elimination
-    // Constant folding
-    // Copy propagation
-    // These will be implemented in Stage B
+/// MIR Optimizations (Stage B).
+///
+/// Runs constant folding, copy propagation, and dead code elimination to a
+/// fixpoint. All passes are conservative: control-flow and side-effecting
+/// instructions are never removed or reordered.
+pub fn optimize(module: &mut MirModule) -> Result<(), String> {
+    let mut changed = true;
+    while changed {
+        changed = false;
+        changed |= constant_folding(module)?;
+        changed |= copy_propagation(module)?;
+        changed |= dead_code_elimination(module)?;
+    }
     Ok(())
 }
+
+/// Fold arithmetic/comparison/unary operations whose operands are all
+/// immediate constants into a single `Const` instruction.
+fn constant_folding(module: &mut MirModule) -> Result<bool, String> {
+    let mut changed = false;
+
+    for block in module.blocks.values_mut() {
+        let mut i = 0;
+        while i < block.insts.len() {
+            let replacement = match &block.insts[i] {
+                Inst::Add { dst, lhs, rhs } => {
+                    fold_bin(block.insts[i].clone(), lhs, rhs, |a, b| Some(Immediate::I64(a + b)), dst)?
+                }
+                Inst::Sub { dst, lhs, rhs } => {
+                    fold_bin(block.insts[i].clone(), lhs, rhs, |a, b| Some(Immediate::I64(a - b)), dst)?
+                }
+                Inst::Mul { dst, lhs, rhs } => {
+                    fold_bin(block.insts[i].clone(), lhs, rhs, |a, b| Some(Immediate::I64(a * b)), dst)?
+                }
+                Inst::Div { dst, lhs, rhs } => fold_bin(
+                    block.insts[i].clone(),
+                    lhs,
+                    rhs,
+                    |a, b| {
+                        if b == 0 {
+                            None
+                        } else {
+                            Some(Immediate::I64(a / b))
+                        }
+                    },
+                    dst,
+                )?,
+                Inst::Mod { dst, lhs, rhs } => fold_bin(
+                    block.insts[i].clone(),
+                    lhs,
+                    rhs,
+                    |a, b| {
+                        if b == 0 {
+                            None
+                        } else {
+                            Some(Immediate::I64(a % b))
+                        }
+                    },
+                    dst,
+                )?,
+                Inst::Eq { dst, lhs, rhs } => fold_bin(
+                    block.insts[i].clone(),
+                    lhs,
+                    rhs,
+                    |a, b| Some(Immediate::Bool(a == b)),
+                    dst,
+                )?,
+                Inst::Ne { dst, lhs, rhs } => fold_bin(
+                    block.insts[i].clone(),
+                    lhs,
+                    rhs,
+                    |a, b| Some(Immediate::Bool(a != b)),
+                    dst,
+                )?,
+                Inst::Lt { dst, lhs, rhs } => fold_bin(
+                    block.insts[i].clone(),
+                    lhs,
+                    rhs,
+                    |a, b| Some(Immediate::Bool(a < b)),
+                    dst,
+                )?,
+                Inst::Le { dst, lhs, rhs } => fold_bin(
+                    block.insts[i].clone(),
+                    lhs,
+                    rhs,
+                    |a, b| Some(Immediate::Bool(a <= b)),
+                    dst,
+                )?,
+                Inst::Gt { dst, lhs, rhs } => fold_bin(
+                    block.insts[i].clone(),
+                    lhs,
+                    rhs,
+                    |a, b| Some(Immediate::Bool(a > b)),
+                    dst,
+                )?,
+                Inst::Ge { dst, lhs, rhs } => fold_bin(
+                    block.insts[i].clone(),
+                    lhs,
+                    rhs,
+                    |a, b| Some(Immediate::Bool(a >= b)),
+                    dst,
+                )?,
+                Inst::Neg { dst, src } => fold_unary(
+                    block.insts[i].clone(),
+                    src,
+                    |a| Immediate::I64(-a),
+                    dst,
+                )?,
+                Inst::Not { dst, src } => fold_unary(
+                    block.insts[i].clone(),
+                    src,
+                    |a| Immediate::Bool(a == 0),
+                    dst,
+                )?,
+                _ => None,
+            };
+
+            if let Some(inst) = replacement {
+                block.insts[i] = inst;
+                changed = true;
+            }
+            i += 1;
+        }
+    }
+
+    Ok(changed)
+}
+
+fn fold_bin<F>(
+    inst: Inst,
+    lhs: &Value,
+    rhs: &Value,
+    f: F,
+    dst: &Value,
+) -> Result<Option<Inst>, String>
+where
+    F: Fn(i64, i64) -> Option<Immediate>,
+{
+    let (Some(a), Some(b)) = (imm_of(lhs), imm_of(rhs)) else {
+        return Ok(None);
+    };
+    let Some(imm) = f(a, b) else {
+        return Ok(None);
+    };
+    Ok(Some(Inst::Const {
+        dst: dst.clone(),
+        imm,
+    }))
+}
+
+fn fold_unary<F>(inst: Inst, src: &Value, f: F, dst: &Value) -> Result<Option<Inst>, String>
+where
+    F: Fn(i64) -> Immediate,
+{
+    let Some(a) = imm_of(src) else {
+        return Ok(None);
+    };
+    Ok(Some(Inst::Const {
+        dst: dst.clone(),
+        imm: f(a),
+    }))
+}
+
+fn imm_of(value: &Value) -> Option<i64> {
+    match value {
+        Value::Immediate(Immediate::I64(n)) => Some(*n),
+        Value::Immediate(Immediate::I32(n)) => Some(*n as i64),
+        Value::Immediate(Immediate::Bool(b)) => Some(if *b { 1 } else { 0 }),
+        _ => None,
+    }
+}
+
+/// Replace uses of registers defined by a single `Const` instruction with the
+/// immediate value itself. The now-unused `Const` is removed by dead code
+/// elimination.
+fn copy_propagation(module: &mut MirModule) -> Result<bool, String> {
+    // Collect register -> immediate definitions from Const instructions.
+    let mut consts: HashMap<usize, Immediate> = HashMap::new();
+    for block in module.blocks.values() {
+        for inst in &block.insts {
+            if let Inst::Const { dst, imm } = inst {
+                if let Value::Register(n) = dst {
+                    consts.insert(*n, imm.clone());
+                }
+            }
+        }
+    }
+
+    if consts.is_empty() {
+        return Ok(false);
+    }
+
+    let mut changed = false;
+    for block in module.blocks.values_mut() {
+        for inst in &mut block.insts {
+            replace_value_in_inst(inst, &|n| consts.get(&n).cloned(), &mut changed);
+        }
+    }
+
+    Ok(changed)
+}
+
+fn replace_value_in_inst<F>(inst: &mut Inst, lookup: &F, changed: &mut bool)
+where
+    F: Fn(usize) -> Option<Immediate>,
+{
+    match inst {
+        Inst::Add { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
+        Inst::Sub { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
+        Inst::Mul { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
+        Inst::Div { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
+        Inst::Mod { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
+        Inst::Eq { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
+        Inst::Ne { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
+        Inst::Lt { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
+        Inst::Le { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
+        Inst::Gt { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
+        Inst::Ge { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
+        Inst::Neg { src, .. } => {
+            replace_value(src, lookup, changed);
+        }
+        Inst::Not { src, .. } => {
+            replace_value(src, lookup, changed);
+        }
+        Inst::Load { src, .. } => {
+            replace_value(src, lookup, changed);
+        }
+        Inst::Store { src, dst, .. } => {
+            replace_value(src, lookup, changed);
+            replace_value(dst, lookup, changed);
+        }
+        Inst::Call { args, dst, .. } => {
+            for a in args {
+                replace_value(a, lookup, changed);
+            }
+            replace_value(dst, lookup, changed);
+        }
+        Inst::JumpIfFalse { cond, .. } | Inst::JumpIfTrue { cond, .. } => {
+            replace_value(cond, lookup, changed);
+        }
+        Inst::Bind { src, .. } => {
+            replace_value(src, lookup, changed);
+        }
+        Inst::LoadLocal { .. } => {}
+        Inst::Const { .. } => {}
+        Inst::Jump { .. } => {}
+        Inst::Return { value } => {
+            if let Some(v) = value {
+                replace_value(v, lookup, changed);
+            }
+        }
+        Inst::Phi { sources, .. } => {
+            for (v, _) in sources {
+                replace_value(v, lookup, changed);
+            }
+        }
+    }
+}
+
+fn replace_value<F>(value: &mut Value, lookup: &F, changed: &mut bool)
+where
+    F: Fn(usize) -> Option<Immediate>,
+{
+    if let Value::Register(n) = value {
+        if let Some(imm) = lookup(*n) {
+            *value = Value::Immediate(imm);
+            *changed = true;
+        }
+    }
+}
+
+/// Remove instructions that define a register which is never read anywhere in
+/// the module. Control-flow and side-effecting instructions are never removed.
+fn dead_code_elimination(module: &mut MirModule) -> Result<bool, String> {
+    // Collect every register read as an operand anywhere in the module.
+    let mut used: HashSet<usize> = HashSet::new();
+    for block in module.blocks.values() {
+        for inst in &block.insts {
+            read_values(inst, &mut used);
+        }
+        if let Some(term) = &block.terminator {
+            read_terminator(term, &mut used);
+        }
+    }
+
+    let mut changed = false;
+    for block in module.blocks.values_mut() {
+        let before = block.insts.len();
+        block.insts.retain(|inst| {
+            if let Some(Value::Register(dst)) = dst_of(inst) {
+                // Pure instructions whose result is unused can be dropped.
+                if is_pure(inst) && !used.contains(&dst) {
+                    changed = true;
+                    return false;
+                }
+            }
+            true
+        });
+        // Also drop Const instructions whose defined register is unused.
+        block.insts.retain(|inst| {
+            if let Inst::Const { dst, .. } = inst {
+                if let Value::Register(dst) = dst {
+                    if !used.contains(dst) {
+                        changed = true;
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+        if block.insts.len() != before {
+            changed = true;
+        }
+    }
+
+    Ok(changed)
+}
+
+fn read_values(inst: &Inst, used: &mut HashSet<usize>) {
+    match inst {
+        Inst::Add { lhs, rhs, .. }
+        | Inst::Sub { lhs, rhs, .. }
+        | Inst::Mul { lhs, rhs, .. }
+        | Inst::Div { lhs, rhs, .. }
+        | Inst::Mod { lhs, rhs, .. }
+        | Inst::Eq { lhs, rhs, .. }
+        | Inst::Ne { lhs, rhs, .. }
+        | Inst::Lt { lhs, rhs, .. }
+        | Inst::Le { lhs, rhs, .. }
+        | Inst::Gt { lhs, rhs, .. }
+        | Inst::Ge { lhs, rhs, .. } => {
+            mark(lhs, used);
+            mark(rhs, used);
+        }
+        Inst::Neg { src, .. } | Inst::Not { src, .. } => {
+            mark(src, used);
+        }
+        Inst::Load { src, .. } => {
+            mark(src, used);
+        }
+        Inst::Store { src, dst, .. } => {
+            mark(src, used);
+            mark(dst, used);
+        }
+        Inst::Call { args, dst, .. } => {
+            for a in args {
+                mark(a, used);
+            }
+            mark(dst, used);
+        }
+        Inst::JumpIfFalse { cond, .. } | Inst::JumpIfTrue { cond, .. } => {
+            mark(cond, used);
+        }
+        Inst::Bind { src, .. } => {
+            mark(src, used);
+        }
+        Inst::LoadLocal { dst, .. } => {
+            mark(dst, used);
+        }
+        Inst::Const { .. } => {}
+        Inst::Jump { .. } => {}
+        Inst::Return { value } => {
+            if let Some(v) = value {
+                mark(v, used);
+            }
+        }
+        Inst::Phi { sources, .. } => {
+            for (v, _) in sources {
+                mark(v, used);
+            }
+        }
+    }
+}
+
+fn read_terminator(term: &Terminator, used: &mut HashSet<usize>) {
+    match term {
+        Terminator::Jump { .. } | Terminator::Unreachable => {}
+        Terminator::JumpIf { cond, .. } => {
+            mark(cond, used);
+        }
+        Terminator::Return { value } => {
+            if let Some(v) = value {
+                mark(v, used);
+            }
+        }
+    }
+}
+
+fn mark(value: &Value, used: &mut HashSet<usize>) {
+    if let Value::Register(n) = value {
+        used.insert(*n);
+    }
+}
+
+/// The register defined by an instruction, if any.
+fn dst_of(inst: &Inst) -> Option<Value> {
+    match inst {
+        Inst::Add { dst, .. }
+        | Inst::Sub { dst, .. }
+        | Inst::Mul { dst, .. }
+        | Inst::Div { dst, .. }
+        | Inst::Mod { dst, .. }
+        | Inst::Eq { dst, .. }
+        | Inst::Ne { dst, .. }
+        | Inst::Lt { dst, .. }
+        | Inst::Le { dst, .. }
+        | Inst::Gt { dst, .. }
+        | Inst::Ge { dst, .. }
+        | Inst::Neg { dst, .. }
+        | Inst::Not { dst, .. }
+        | Inst::Load { dst, .. }
+        | Inst::Const { dst, .. }
+        | Inst::LoadLocal { dst, .. } => Some(dst.clone()),
+        Inst::Call { dst, .. } => Some(dst.clone()),
+        Inst::Bind { .. }
+        | Inst::Store { .. }
+        | Inst::Jump { .. }
+        | Inst::JumpIfFalse { .. }
+        | Inst::JumpIfTrue { .. }
+        | Inst::Return { .. }
+        | Inst::Phi { .. } => None,
+    }
+}
+
+/// Pure instructions (no side effects, result consumed only via their dst).
+fn is_pure(inst: &Inst) -> bool {
+    matches!(
+        inst,
+        Inst::Add { .. }
+            | Inst::Sub { .. }
+            | Inst::Mul { .. }
+            | Inst::Div { .. }
+            | Inst::Mod { .. }
+            | Inst::Eq { .. }
+            | Inst::Ne { .. }
+            | Inst::Lt { .. }
+            | Inst::Le { .. }
+            | Inst::Gt { .. }
+            | Inst::Ge { .. }
+            | Inst::Neg { .. }
+            | Inst::Not { .. }
+            | Inst::Load { .. }
+    )
+}
+
+use std::collections::HashSet;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
-    #[test]
-    fn test_const_instructions() {
-        let dst = Value::Register(0);
-        let inst = Inst::Const {
-            dst: dst.clone(),
-            imm: Immediate::F64(42.0),
-        };
-        assert!(matches!(inst, Inst::Const { dst, imm: Immediate::F64(42.0) }));
+    fn block(id: &str, insts: Vec<Inst>, term: Terminator) -> Block {
+        Block {
+            id: id.to_string(),
+            insts,
+            terminator: Some(term),
+        }
+    }
+
+    fn module(blocks: Vec<(&str, Vec<Inst>, Terminator)>) -> MirModule {
+        let blocks: HashMap<String, Block> = blocks
+            .into_iter()
+            .map(|(id, insts, term)| (id.to_string(), block(id, insts, term)))
+            .collect();
+        let entry = blocks.keys().next().cloned().unwrap_or_default();
+        MirModule {
+            blocks,
+            entry,
+            globals: Vec::new(),
+        }
     }
 
     #[test]
-    fn test_add_instruction() {
-        let lhs = Value::Register(0);
-        let rhs = Value::Register(1);
-        let dst = Value::Register(2);
-        let inst = Inst::Add { dst: dst.clone(), lhs: lhs.clone(), rhs: rhs.clone() };
-        assert!(matches!(inst, Inst::Add { dst, lhs, rhs }));
+    fn test_constant_folding_add() {
+        let mut m = module(vec![(
+            "entry",
+            vec![
+                Inst::Const {
+                    dst: Value::Register(0),
+                    imm: Immediate::I64(2),
+                },
+                Inst::Const {
+                    dst: Value::Register(1),
+                    imm: Immediate::I64(3),
+                },
+                Inst::Add {
+                    dst: Value::Register(2),
+                    lhs: Value::Register(0),
+                    rhs: Value::Register(1),
+                },
+            ],
+            Terminator::Return {
+                value: Some(Value::Register(2)),
+            },
+        )]);
+        optimize(&mut m).unwrap();
+        let insts = &m.blocks["entry"].insts;
+        // The Add should be folded into a single Const(5).
+        let folded = insts.iter().any(|inst| matches!(
+            inst,
+            Inst::Const {
+                dst: Value::Register(2),
+                imm: Immediate::I64(5),
+            }
+        ));
+        assert!(folded, "expected Add(2,3) folded to Const(5), got {insts:?}");
+    }
+
+    #[test]
+    fn test_copy_propagation() {
+        let mut m = module(vec![(
+            "entry",
+            vec![
+                Inst::Const {
+                    dst: Value::Register(0),
+                    imm: Immediate::I64(7),
+                },
+                Inst::Store {
+                    dst: Value::Register(2),
+                    offset: 0,
+                    src: Value::Register(0),
+                },
+            ],
+            Terminator::Return {
+                value: Some(Value::Register(2)),
+            },
+        )]);
+        optimize(&mut m).unwrap();
+        let insts = &m.blocks["entry"].insts;
+        // Register 0's use in the Store should be replaced by Const(7).
+        assert!(
+            insts.iter().any(|inst| matches!(
+                inst,
+                Inst::Store {
+                    src: Value::Immediate(Immediate::I64(7)),
+                    ..
+                }
+            )),
+            "expected copy propagation, got {insts:?}"
+        );
+        // Register 0 is now dead; its defining Const should be removed.
+        assert!(
+            insts.iter().all(|inst| !matches!(
+                inst,
+                Inst::Const { dst: Value::Register(0), .. }
+            )),
+            "expected dead Const(0) removed, got {insts:?}"
+        );
+    }
+
+    #[test]
+    fn test_dead_code_elimination() {
+        let mut m = module(vec![(
+            "entry",
+            vec![
+                Inst::Const {
+                    dst: Value::Register(0),
+                    imm: Immediate::I64(1),
+                },
+                Inst::Const {
+                    dst: Value::Register(1),
+                    imm: Immediate::I64(2),
+                },
+                // Register 1 is used; register 0 is dead.
+                Inst::Add {
+                    dst: Value::Register(2),
+                    lhs: Value::Register(1),
+                    rhs: Value::Register(1),
+                },
+            ],
+            Terminator::Return {
+                value: Some(Value::Register(2)),
+            },
+        )]);
+        optimize(&mut m).unwrap();
+        let insts = &m.blocks["entry"].insts;
+        assert!(
+            insts.iter().all(|inst| !matches!(
+                inst,
+                Inst::Const { dst: Value::Register(0), .. }
+            )),
+            "expected dead Const(0) removed, got {insts:?}"
+        );
     }
 }
