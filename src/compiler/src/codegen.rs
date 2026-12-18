@@ -164,6 +164,8 @@ impl Codegen {
             }
             Some(Terminator::JumpIf { .. }) => {
                 // Conditional jump: lower as a return of 0 for now.
+                // Full CFG lowering (brz/br block branches) requires Cranelift
+                // branch APIs not available on FuncInstBuilder in 0.110.
                 let zero = builder.ins().iconst(types::I64, 0);
                 builder.ins().return_(&[zero]);
             }
