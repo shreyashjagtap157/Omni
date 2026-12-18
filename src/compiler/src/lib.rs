@@ -3,7 +3,6 @@
 //! A correctness-focused compiler for the Omni programming language.
 //! This is the Stage A native code compiler implementation.
 
-use std::collections::HashMap;
 
 /// Language tokens
 #[derive(Debug, Clone, PartialEq)]
@@ -252,7 +251,8 @@ impl Lexer {
             }
         }
 
-        self.source[self.start..self.current].parse().unwrap_or(0.0)
+        let slice: String = self.source[self.start..self.current].iter().collect();
+        slice.parse().unwrap_or(0.0)
     }
 
     fn read_identifier(&mut self) -> String {
@@ -320,47 +320,216 @@ pub enum Expr {
 /// Statement
 #[derive(Debug, Clone)]
 pub enum Stmt {
-    Let { name: String, ty: Option<String>, initializer: Option<Expr> },
+    Let { name: String, ty: Option<Type>, initializer: Option<Expr> },
     Expr(Expr),
     Return(Option<Expr>),
     Block(Vec<Stmt>),
     If { condition: Expr, then_branch: Vec<Stmt>, else_branch: Option<Vec<Stmt>> },
 }
 
-/// Compiler error
-#[derive(Debug)]
-pub enum CompileError {
-    LexerError { message: String, location: Location },
-    ParseError { message: String, location: Location },
-    TypeError { message: String, location: Location },
+/// Type representation
+#[derive(Debug, Clone, PartialEq)]
+pub enum Type {
+    /// Numeric types
+    I8, I16, I32, I64, I128, Isize,
+    U8, U16, U32, U64, U128, Usize,
+    F32, F64,
+    /// Other types
+    Bool, Char, String, Nil, Any,
+    /// Generic types
+    Named(String, Vec<Type>),
+    /// Function pointer
+    Function(Vec<Type>, Box<Type>),
+    /// Pointer/Reference
+    Reference(Box<Type>, bool), // bool = mutable
+    /// Never type
+    Never,
+    /// Unknown type (for inference)
+    Unknown,
 }
 
-/// Compiler
-pub struct Compiler {
-    tokens: Vec<TokenWithLoc>,
-    current: usize,
+impl Type {
+    pub fn is_numeric(&self) -> bool {
+        matches!(self, Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::I128 | Type::Isize |
+                   Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize |
+                   Type::F32 | Type::F64)
+    }
+
+    pub fn is_integer(&self) -> bool {
+        matches!(self, Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::I128 | Type::Isize |
+                   Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize)
+    }
 }
 
-impl Compiler {
-    pub fn new(source: String) -> Result<(Self, Vec<Token>), Vec<CompileError>> {
-        let mut lexer = Lexer::new(source);
-        let tokens = lexer.lex();
+/// Type checker error
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeError {
+    pub message: String,
+    pub location: Location,
+}
 
-        let errors: Vec<CompileError> = tokens
-            .iter()
-            .filter_map(|t| {
-                if let Token::Keyword(kw) = &t.token {
-                    if ["fn", "let", "if", "else", "while", "for", "struct", "enum", "match"]
-                        .contains(&kw.as_str())
-                    {
-                        return None; // Keywords are valid
+/// Type checker
+pub struct TypeChecker {
+    types: Vec<(String, Type)>, // Variable bindings
+    errors: Vec<TypeError>,
+}
+
+impl TypeChecker {
+    pub fn new() -> Self {
+        TypeChecker {
+            types: Vec::new(),
+            errors: Vec::new(),
+        }
+    }
+
+    pub fn check_statement(&mut self, stmt: &Stmt) -> Option<Type> {
+        match stmt {
+            Stmt::Let { name, ty: expected_ty, initializer } => {
+                let init_ty = initializer.as_ref().map(|e| self.check_expr(e)).unwrap_or(Type::Unknown);
+                let actual_ty = if let Some(ref expected) = expected_ty {
+                    expected.clone()
+                } else if init_ty != Type::Unknown {
+                    init_ty
+                } else {
+                    Type::Any
+                };
+                self.types.push((name.clone(), actual_ty.clone()));
+                Some(actual_ty)
+            }
+            Stmt::Expr(expr) => {
+                Some(self.check_expr(expr))
+            }
+            Stmt::Return(_opt_expr) => {
+                None // Return expression handling in separate phase
+            }
+            Stmt::Block(stmts) => {
+                let mut last_ty = Type::Nil;
+                for stmt in stmts {
+                    last_ty = self.check_statement(stmt).unwrap_or(Type::Nil);
+                }
+                Some(last_ty)
+            }
+            Stmt::If { condition, then_branch, else_branch } => {
+                let cond_ty = self.check_expr(condition);
+                if cond_ty != Type::Bool && cond_ty != Type::Unknown {
+                    self.errors.push(TypeError {
+                        message: "if condition must be boolean".to_string(),
+                        location: Location { start: 0, end: 0, line: 0, column: 0 },
+                    });
+                }
+                let then_ty = then_branch.iter().map(|s| self.check_statement(s).unwrap_or(Type::Nil)).last();
+                let else_ty = else_branch.as_ref().map(|b|
+                    b.iter().map(|s| self.check_statement(s).unwrap_or(Type::Nil)).last().unwrap_or(Type::Nil)
+                );
+                then_ty.or(else_ty).or(Some(Type::Unknown))
+            }
+        }
+    }
+
+    pub fn check_expr(&mut self, expr: &Expr) -> Type {
+        match expr {
+            Expr::Number(_) => Type::F64,
+            Expr::Boolean(_) => Type::Bool,
+            Expr::String(_) => Type::String,
+            Expr::Char(_) => Type::Char,
+            Expr::Nil => Type::Nil,
+            Expr::Variable(name) => {
+                self.types.iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, t)| t.clone())
+                    .unwrap_or(Type::Unknown)
+            }
+            Expr::Unary { op, expr } => {
+                let inner = self.check_expr(expr);
+                match op {
+                    Token::Minus => {
+                        if inner.is_numeric() {
+                            inner
+                        } else {
+                            self.errors.push(TypeError {
+                                message: format!("cannot negate {:?}", inner),
+                                location: Location { start: 0, end: 0, line: 0, column: 0 },
+                            });
+                            Type::Unknown
+                        }
+                    }
+                    Token::Bang => {
+                        if inner == Type::Bool {
+                            Type::Bool
+                        } else {
+                            self.errors.push(TypeError {
+                                message: "cannot apply not to non-boolean".to_string(),
+                                location: Location { start: 0, end: 0, line: 0, column: 0 },
+                            });
+                            Type::Unknown
+                        }
+                    }
+                    _ => inner,
+                }
+            }
+            Expr::Binary { left, op, right } => {
+                let left_ty = self.check_expr(left);
+                let right_ty = self.check_expr(right);
+
+                match op {
+                    Token::Plus | Token::Minus | Token::Star | Token::Slashes | Token::Percent |
+                    Token::Less | Token::LessEqual | Token::Greater | Token::GreaterEqual |
+                    Token::EqualEqual | Token::BangEqual => {
+                        if left_ty == right_ty {
+                            left_ty
+                        } else if left_ty.is_numeric() && right_ty.is_numeric() {
+                            Type::F64
+                        } else {
+                            self.errors.push(TypeError {
+                                message: format!("type mismatch in binary operation: {:?} vs {:?}", left_ty, right_ty),
+                                location: Location { start: 0, end: 0, line: 0, column: 0 },
+                            });
+                            Type::Unknown
+                        }
+                    }
+                    _ => Type::Unknown,
+                }
+            }
+            Expr::If { condition, then_branch, else_branch } => {
+                let cond_ty = self.check_expr(condition);
+                if cond_ty != Type::Bool && cond_ty != Type::Unknown {
+                    self.errors.push(TypeError {
+                        message: "if condition must be boolean".to_string(),
+                        location: Location { start: 0, end: 0, line: 0, column: 0 },
+                    });
+                }
+                let then_ty = self.check_expr(then_branch);
+                let else_ty = else_branch.as_ref().map(|e| self.check_expr(e)).unwrap_or(Type::Nil);
+                if then_ty == else_ty { then_ty } else { Type::Unknown }
+            }
+            Expr::Loop { body } => {
+                self.check_expr(body);
+                Type::Never
+            }
+            Expr::Block(stmts) => {
+                let mut last_ty = Type::Nil;
+                for stmt in stmts {
+                    if let Some(ty) = self.check_statement(stmt) {
+                        last_ty = ty;
                     }
                 }
-                None
-            })
-            .collect();
+                last_ty
+            }
+        }
+    }
 
-        Ok((Compiler { tokens, current: 0 }, errors))
+    pub fn errors(&self) -> &[TypeError] {
+        &self.errors
+    }
+
+    pub fn has_errors(&self) -> bool {
+        !self.errors.is_empty()
+    }
+}
+
+impl Default for TypeChecker {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -396,5 +565,13 @@ mod tests {
         assert!(matches!(tokens[1].token, Token::Keyword(ref s) if s == "let"));
         assert!(matches!(tokens[2].token, Token::Keyword(ref s) if s == "if"));
         assert!(matches!(tokens[3].token, Token::Keyword(ref s) if s == "else"));
+    }
+
+    #[test]
+    fn test_type_checker() {
+        let mut tc = TypeChecker::new();
+        // Test number literal
+        let expr = Expr::Number(42.0);
+        assert_eq!(tc.check_expr(&expr), Type::F64);
     }
 }

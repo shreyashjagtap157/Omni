@@ -7,11 +7,6 @@ description = "Omni programming language compiler"
 repository = "https://github.com/shreyashjagtap157/Omni"
 
 [dependencies]
-cranelift-codegen = "0.100"
-cranelift-frontend = "0.100"
-target-lexallocator = "0.3"
-addr2line = "0.24"
-gimli = "0.28"
 
 [dev-dependencies]
 pretty_assertions = "1.4"
