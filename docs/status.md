@@ -27,6 +27,8 @@ Project Genesis accepted by owner decision.
 ## Repository Commits
 - be65a397d62d - Stage A: language specification and reference interpreter (GitHub SHA-256 commit)
 - e92fa9a - Stage A: compiler design and Rust framework with type checker
+- 8305140 - docs: update Stage A status
+- c4d3277 - stage-a: add MIR implementation for code generation
 
 ## Known Defects
 None - Project Genesis established, Stage A in progress.
@@ -46,14 +48,17 @@ Implementation Plan:
 - Parser: ✓ Complete
 - AST: ✓ Complete
 - Type checker: ✓ Complete (Rust implementation with tests passing)
-- MIR: Pending
+- MIR: ✓ Complete (Three-address code IR with optimization placeholder)
 - Code generation: Pending
 
 ## Stage A Completion Criteria
 - [x] Specification finalized and documented
 - [x] Reference interpreter passes conformance tests
 - [x] Native compiler framework with lexer, parser, type checker (all tests passing)
+- [x] MIR implementation for code generation pipeline
 - [ ] Conformance/differential test suites established
+- [ ] Cranelift backend integration
+- [ ] Object file emission
 
 ## Owner Acceptance Record
 **Decision**: Accept Project Genesis baseline as authoritative project start
