@@ -1,0 +1,32 @@
+[package]
+name = "omni-compiler"
+version = "0.1.0-alpha"
+edition = "2021"
+license = "MIT"
+description = "Omni programming language compiler"
+repository = "https://github.com/shreyashjagtap157/Omni"
+
+[dependencies]
+cranelift-codegen = "0.100"
+cranelift-frontend = "0.100"
+target-lexallocator = "0.3"
+addr2line = "0.24"
+gimli = "0.28"
+
+[dev-dependencies]
+pretty_assertions = "1.4"
+
+[features]
+default = ["std"]
+std = []
+
+[profile.dev]
+opt-level = 0
+debug = true
+
+[profile.release]
+opt-level = 3
+lto = true
+
+[workspace]
+members = ["."]
