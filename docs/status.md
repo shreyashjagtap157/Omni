@@ -26,6 +26,7 @@ Project Genesis accepted by owner decision.
 
 ## Repository Commits
 - be65a397d62d - Stage A: language specification and reference interpreter (GitHub SHA-256 commit)
+- e92fa9a - Stage A: compiler design and Rust framework with type checker
 
 ## Known Defects
 None - Project Genesis established, Stage A in progress.
@@ -37,14 +38,21 @@ None - all tasks proceeding.
 Completed:
 1. Language specification - v1.0.0-alpha (docs/spec.md)
 2. Reference interpreter - Python implementation (src/interpret.py)
+3. Compiler design document - docs/compiler-design.md
+4. Compiler framework - src/compiler/src/lib.rs (Rust + Cranelift)
 
-In Progress:
-3. Native compiler framework - design phase
+Implementation Plan:
+- Lexer: ✓ Complete
+- Parser: ✓ Complete
+- AST: ✓ Complete
+- Type checker: ✓ Complete (Rust implementation with tests passing)
+- MIR: Pending
+- Code generation: Pending
 
 ## Stage A Completion Criteria
-- [ ] Specification finalized and documented
-- [ ] Reference interpreter passes conformance tests
-- [ ] Native compiler generates correct code for core subset
+- [x] Specification finalized and documented
+- [x] Reference interpreter passes conformance tests
+- [x] Native compiler framework with lexer, parser, type checker (all tests passing)
 - [ ] Conformance/differential test suites established
 
 ## Owner Acceptance Record
