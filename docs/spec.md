@@ -1,0 +1,143 @@
+# Omni Language Specification
+Version: 1.0.0-alpha
+Status: Draft
+Last Updated: 2026-12-18
+
+## 1. Introduction
+
+Omni is a general-purpose programming language designed for safety-critical applications. This document specifies the semantics of the core language subset for Stage A.
+
+## 2. Lexical Structure
+
+### 2.1 Characters and Encoding
+- Source encoding: UTF-8
+- Unicode normalization: NFC
+
+### 2.2 Keywords
+```
+fn struct enum match if else while for in let mut
+const pub use mod As dyn Type where impl
+trait unsafe super async await
+```
+
+### 2.3 Identifiers
+- Begin with letter or underscore
+- Followed by letters, digits, or underscores
+- Unicode identifiers permitted
+
+### 2.4 Literals
+- Integers: decimal, hex (0x), octal (0o), binary (0b)
+- Floats: decimal notation with optional exponent
+- Strings: double-quoted, raw strings
+- Characters: single-quoted
+- Booleans: `true`, `false`
+
+## 3. Syntax (BNF Form)
+
+### 3.1 Programs
+```
+Program        ::= Item*
+Item           ::= UseItem | StructItem | EnumItem | FnItem | ModItem | ConstItem
+UseItem        ::= "use" Path ";"
+StructItem     ::= "struct" Identifier Generics? "{" Field* "}"
+EnumItem       ::= "enum" Identifier Generics? "{" Variant ("," Variant)* "}"
+FnItem         ::= FunctionSignature
+ConstItem      ::= "const" Identifier ":" Type "=" Expr ";"
+ModItem        ::= "mod" Identifier "{" Item* "}"
+```
+
+### 3.2 Expressions
+```
+Expr           ::= ExprWithoutFinal ";"
+ExprNoSemicolon  ::= Block | MatchExpr | IfExpr | WhileExpr | ForExpr | Literal | Path | CallExpr | StructExpr | FieldAccess | MethodCall
+Block          ::= "{" Stmt* Expr? "}"
+Stmt           ::= LetStmt | ExprStmt | Item
+LetStmt        ::= "let" Binding ";"
+Binding        ::= Identifier (":" Type)? ("=" Expr)?
+ExprStmt       ::= Expr ";"
+```
+
+### 3.3 Types
+```
+Type           ::= BasicType | ReferenceType | PointerType | ArrayType | SliceType | TupleType | FunctionType | StructType | GenericType | DynamicType
+BasicType      ::= "i8" | "i16" | "i32" | "i64" | "i128" | "isize"
+               | "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
+               | "f32" | "f64" | "bool" | "char" | "str" | "()"
+ReferenceType  ::= "&" Type | "&mut" Type
+StructType     ::= Identifier ("<" Type ("," Type)* ">")?
+```
+
+## 4. Semantics
+
+### 4.1 Module System
+- Items are lexically scoped
+- `pub` makes items visible outside their module
+- `use` creates aliases for paths
+
+### 4.2 Ownership and Borrowing
+- Each value has exactly one owner
+- Values can be borrowed with `&` (immutable) or `&mut` (mutable)
+- Borrow checker enforces no data races at compile time
+
+### 4.3 Type System
+- Statically typed with type inference
+- Nominal types for structs and enums
+- Generic types supported with trait bounds
+- No subtyping (nominal, not structural)
+
+### 4.4 Memory Model
+- Stack-allocated for primitives and small values
+- Heap-allocated for Box<T>, Vec<T>, String
+- Drop trait for resource cleanup
+- No garbage collection
+
+### 4.5 Control Flow
+- `if`/`else` for conditional branching
+- `match` for exhaustive pattern matching
+- `loop`, `while`, `for` for iteration
+- `break` and `continue` for loop control
+
+### 4.6 Error Handling
+- `Result<T, E>` for recoverable errors
+- `panic!` for unrecoverable errors
+- `?` operator for error propagation
+
+## 5. Safety Properties
+
+### 5.1 Memory Safety
+- No null pointers
+- No use-after-free
+- No buffer overflows
+- No data races
+
+### 5.2 Type Safety
+- All expressions have well-defined types
+- No undefined behavior from type errors
+- Exhaustive pattern matching
+
+### 5.3 Numerical Behavior
+- Defined overflow behavior (wrapping in release, panic in debug)
+- IEEE 754 compliance for floating-point
+
+## 6. Implementation Status
+
+| Feature | Implementation | Specification | Test Coverage |
+|---------|---------------|---------------|---------------|
+| Lexer | Planned | Complete | N/A |
+| Parser | Planned | Complete | N/A |
+| AST | Planned | Complete | N/A |
+| Type Checker | Planned | Complete | N/A |
+| Reference Interpreter | Planned | Complete | N/A |
+| Native Compiler | Planned | Complete | N/A |
+| Standard Library | Planned | N/A | N/A |
+
+## 7. Conformance Requirements
+
+The implementation must:
+1. Accept all well-formed programs per §3
+2. Reject all ill-formed programs with appropriate diagnostics
+3. Produce semantically correct executables
+4. Generate precise, stable diagnostics
+
+---
+*This specification is version 1.0.0-alpha. Changes require documented rationale and approval.*
