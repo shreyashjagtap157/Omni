@@ -443,6 +443,7 @@ class Parser:
         expr = self.unary()
 
         while self.match(TokenKind.PLUS, TokenKind.MINUS,
+                        TokenKind.STAR, TokenKind.SLASH,
                         TokenKind.PLUSEQ, TokenKind.MINUSEQ):
             operator = self.previous()
             right = self.unary()
