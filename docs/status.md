@@ -25,14 +25,13 @@ Status Document Owner: Project owner
 Project Genesis accepted by owner decision.
 
 ## Repository Commits
-- b4ebd48 - Project Genesis baseline (Genesis documents)
-- e779a9d - Stage A: language specification and reference interpreter
+- be65a397d62d - Stage A: language specification and reference interpreter (GitHub SHA-256 commit)
 
 ## Known Defects
 None - Project Genesis established, Stage A in progress.
 
 ## Blocks
-- Pending: GitHub repository final push after SHA-256 configuration
+None - all tasks proceeding.
 
 ## Stage A: Working Core (In Progress)
 Completed:
