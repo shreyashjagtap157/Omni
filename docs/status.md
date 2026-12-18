@@ -49,7 +49,7 @@ Implementation Plan:
 - AST: ✓ Complete
 - Type checker: ✓ Complete (Rust implementation with tests passing)
 - MIR: ✓ Complete (Three-address code IR with optimization placeholder)
-- Code generation: Pending
+- Code generation: ✓ Complete (Cranelift 0.110 backend + object file emission, tests passing)
 
 ## Stage A Completion Criteria
 - [x] Specification finalized and documented
@@ -57,8 +57,8 @@ Implementation Plan:
 - [x] Native compiler framework with lexer, parser, type checker (all tests passing)
 - [x] MIR implementation for code generation pipeline
 - [ ] Conformance/differential test suites established
-- [ ] Cranelift backend integration
-- [ ] Object file emission
+- [x] Cranelift backend integration
+- [x] Object file emission
 
 ## Owner Acceptance Record
 **Decision**: Accept Project Genesis baseline as authoritative project start
