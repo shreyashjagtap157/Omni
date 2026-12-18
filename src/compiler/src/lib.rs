@@ -3,6 +3,9 @@
 //! A correctness-focused compiler for the Omni programming language.
 //! This is the Stage A native code compiler implementation.
 
+pub mod codegen;
+pub mod mir;
+
 
 /// Language tokens
 #[derive(Debug, Clone, PartialEq)]
