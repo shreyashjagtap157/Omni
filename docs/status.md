@@ -10,8 +10,8 @@ Status Document Owner: Project owner
 | Milestone | Status | Acceptance Criteria | Evidence |
 |-----------|--------|---------------------|----------|
 | Project Genesis | Accepted | Records exist, internally consistent, owner accepted | Commit b4ebd48, GitHub: shreyashjagtap157/Omni |
-| Stage A | Complete | Working core language implementation | 19 tests passing (8 unit + 11 conformance), build clean, real conformance suite vs Python interpreter, pushed to origin/main @ ab91cfc |
-| Stage B | In Progress | Production platform | - |
+| Stage A | Complete | Working core language implementation | 21 tests passing (10 unit + 11 conformance), build clean, real conformance suite vs Python interpreter, pushed to origin/main @ 5ffc4b8 |
+| Stage B | In Progress | Production platform | Parser + CLI entry point + AST→MIR lowering added; Brif/Jump codegen complete |
 | Stage C | Not Started | Self-hosting and compiler trust | - |
 
 ## Repository Identity

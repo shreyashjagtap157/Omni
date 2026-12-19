@@ -5,6 +5,7 @@
 
 pub mod codegen;
 pub mod mir;
+pub mod parser;
 
 
 /// Language tokens

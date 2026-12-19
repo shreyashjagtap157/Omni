@@ -28,5 +28,9 @@ debug = true
 opt-level = 3
 lto = true
 
+[[bin]]
+name = "omni-compile"
+path = "src/main.rs"
+
 [workspace]
 members = ["."]

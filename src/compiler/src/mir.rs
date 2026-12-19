@@ -123,19 +123,23 @@ impl MirBuilder {
         let entry_block = format!("entry{}", self.block_ids);
         self.block_ids += 1;
         self.current_block = Some(entry_block.clone());
+        self.current_insts = Vec::new();
 
         for stmt in stmts {
             self.emit_stmt(stmt)?;
         }
 
-        // Create final block
+        // Create final block only if the current block hasn't been finalized yet
+        // (e.g. a Stmt::Return already terminated it).
         if let Some(block_id) = &self.current_block {
-            let block = Block {
-                id: block_id.clone(),
-                insts: std::mem::take(&mut self.current_insts),
-                terminator: Some(Terminator::Return { value: None }),
-            };
-            self.blocks.insert(block_id.clone(), block);
+            if !self.blocks.contains_key(block_id) {
+                let block = Block {
+                    id: block_id.clone(),
+                    insts: std::mem::take(&mut self.current_insts),
+                    terminator: Some(Terminator::Return { value: None }),
+                };
+                self.blocks.insert(block_id.clone(), block);
+            }
         }
 
         Ok(MirModule {
@@ -143,6 +147,28 @@ impl MirBuilder {
             entry: entry_block,
             globals: Vec::new(),
         })
+    }
+
+    /// Finalize the current block with a terminator and start a fresh block.
+    fn finalize_block(&mut self, terminator: Terminator) -> String {
+        let block_id = self.current_block.take().unwrap();
+        let block = Block {
+            id: block_id.clone(),
+            insts: std::mem::take(&mut self.current_insts),
+            terminator: Some(terminator),
+        };
+        self.blocks.insert(block_id.clone(), block);
+        let next_id = format!("block{}", self.block_ids);
+        self.block_ids += 1;
+        self.current_block = Some(next_id.clone());
+        self.current_insts = Vec::new();
+        let dead = Block {
+            id: next_id.clone(),
+            insts: Vec::new(),
+            terminator: Some(Terminator::Unreachable),
+        };
+        self.blocks.insert(next_id, dead);
+        block_id
     }
 
     fn emit_stmt(&mut self, stmt: &Stmt) -> Result<(), String> {
@@ -154,14 +180,25 @@ impl MirBuilder {
                 if let Some(expr) = initializer {
                     let value = self.emit_expr(expr)?;
                     self.vars.insert(name.clone(), value.clone());
-                    let offset = self.current_insts.len() as i32;
                     self.current_insts.push(Inst::Bind { name: name.clone(), src: value });
                     self.current_insts.push(Inst::LoadLocal {
                         dst: Value::Register(0),
                         name: name.clone(),
-                        offset,
+                        offset: 0,
                     });
                 }
+            }
+            Stmt::Block(stmts) => {
+                for s in stmts {
+                    self.emit_stmt(s)?;
+                }
+            }
+            Stmt::Return(expr) => {
+                let value = match expr {
+                    Some(e) => Some(self.emit_expr(e)?),
+                    None => None,
+                };
+                self.finalize_block(Terminator::Return { value });
             }
             Stmt::If { condition, then_branch, else_branch } => {
                 let cond = self.emit_expr(condition)?;
@@ -173,28 +210,55 @@ impl MirBuilder {
                 let merge_block = format!("merge{}", self.block_ids);
                 self.block_ids += 1;
 
-                // Jump if false
-                let if_block = self.current_block.clone().unwrap();
-                self.current_insts.push(Inst::JumpIfFalse {
-                    cond,
-                    target: Immediate::Label(else_block.clone()),
-                });
+                // Current block ends with JumpIf -> then/else.
+                let parent_id = self.current_block.take().unwrap();
+                let parent_block = Block {
+                    id: parent_id.clone(),
+                    insts: std::mem::take(&mut self.current_insts),
+                    terminator: Some(Terminator::JumpIf {
+                        cond,
+                        then_target: then_block.clone(),
+                        else_target: else_block.clone(),
+                    }),
+                };
+                self.blocks.insert(parent_id.clone(), parent_block);
 
-                // Create else block
-                self.emit_block(&else_block, else_branch.as_ref().map(|b| b.as_slice()).unwrap_or(&[]))?;
+                // Emit then block -> jump to merge.
+                self.current_block = Some(then_block.clone());
+                self.current_insts = Vec::new();
+                for s in then_branch {
+                    self.emit_stmt(s)?;
+                }
+                let then_block_obj = Block {
+                    id: then_block.clone(),
+                    insts: std::mem::take(&mut self.current_insts),
+                    terminator: Some(Terminator::Jump {
+                        target: merge_block.clone(),
+                    }),
+                };
+                self.blocks.insert(then_block, then_block_obj);
 
-                // Jump to merge
-                self.current_insts.push(Inst::Jump {
-                    target: Immediate::Label(merge_block.clone()),
-                });
+                // Emit else block -> jump to merge.
+                self.current_block = Some(else_block.clone());
+                self.current_insts = Vec::new();
+                if let Some(stmts) = else_branch {
+                    for s in stmts {
+                        self.emit_stmt(s)?;
+                    }
+                }
+                let else_block_obj = Block {
+                    id: else_block.clone(),
+                    insts: std::mem::take(&mut self.current_insts),
+                    terminator: Some(Terminator::Jump {
+                        target: merge_block.clone(),
+                    }),
+                };
+                self.blocks.insert(else_block, else_block_obj);
 
-                // Create then block
-                self.emit_block(&then_block, then_branch)?;
-
-                // Set current block to merge
+                // Continue in merge block.
                 self.current_block = Some(merge_block);
+                self.current_insts = Vec::new();
             }
-            _ => {}
         }
         Ok(())
     }

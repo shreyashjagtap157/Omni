@@ -1,0 +1,372 @@
+//! Recursive-descent parser for the Omni language.
+//!
+//! Produces an AST (Expr/Stmt) from a token stream. Pratt-style precedence
+//! climbing for expressions; recursive descent for statements.
+
+use crate::{Expr, Stmt, Token, TokenWithLoc, Type};
+
+/// Parser over a slice of tokens with a current position.
+pub struct Parser {
+    tokens: Vec<Token>,
+    current: usize,
+}
+
+impl Parser {
+    pub fn new(tokens_with_loc: Vec<TokenWithLoc>) -> Self {
+        let tokens: Vec<Token> = tokens_with_loc.into_iter().map(|t| t.token).collect();
+        Parser {
+            tokens,
+            current: 0,
+        }
+    }
+
+    /// Parse a full program: a sequence of statements.
+    pub fn parse_program(&mut self) -> Result<Vec<Stmt>, String> {
+        let mut stmts = Vec::new();
+        while !self.is_at_end() {
+            stmts.push(self.declaration()?);
+        }
+        Ok(stmts)
+    }
+
+    fn declaration(&mut self) -> Result<Stmt, String> {
+        if self.match_keyword("let") {
+            return self.let_declaration();
+        }
+        self.statement()
+    }
+
+    fn let_declaration(&mut self) -> Result<Stmt, String> {
+        let name = self.expect_identifier()?;
+        let ty = if self.match_token(&Token::Colon) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        let initializer = if self.match_token(&Token::Equal) {
+            Some(self.expression()?)
+        } else {
+            None
+        };
+        self.consume_semicolon()?;
+        Ok(Stmt::Let { name, ty, initializer })
+    }
+
+    fn statement(&mut self) -> Result<Stmt, String> {
+        if self.match_keyword("if") {
+            return self.if_statement();
+        }
+        if self.match_keyword("return") {
+            return self.return_statement();
+        }
+        if self.match_token(&Token::LeftBrace) {
+            return self.block_statement();
+        }
+        self.expression_statement()
+    }
+
+    fn block_statement(&mut self) -> Result<Stmt, String> {
+        let mut stmts = Vec::new();
+        while !self.match_token(&Token::RightBrace) && !self.is_at_end() {
+            stmts.push(self.declaration()?);
+        }
+        Ok(Stmt::Block(stmts))
+    }
+
+    fn if_statement(&mut self) -> Result<Stmt, String> {
+        let condition = self.expression()?;
+        let then_branch = self.block_or_single_stmt()?;
+        let else_branch = if self.match_keyword("else") {
+            Some(self.block_or_single_stmt()?)
+        } else {
+            None
+        };
+        Ok(Stmt::If {
+            condition,
+            then_branch,
+            else_branch,
+        })
+    }
+
+    fn block_or_single_stmt(&mut self) -> Result<Vec<Stmt>, String> {
+        if self.match_token(&Token::LeftBrace) {
+            let mut stmts = Vec::new();
+            while !self.match_token(&Token::RightBrace) && !self.is_at_end() {
+                stmts.push(self.declaration()?);
+            }
+            Ok(stmts)
+        } else {
+            Ok(vec![self.statement()?])
+        }
+    }
+
+    fn return_statement(&mut self) -> Result<Stmt, String> {
+        let value = if self.match_token(&Token::Semicolon) {
+            None
+        } else {
+            let expr = self.expression()?;
+            self.consume_semicolon()?;
+            Some(expr)
+        };
+        Ok(Stmt::Return(value))
+    }
+
+    fn expression_statement(&mut self) -> Result<Stmt, String> {
+        let expr = self.expression()?;
+        self.consume_semicolon()?;
+        Ok(Stmt::Expr(expr))
+    }
+
+    /// Expression parser with Pratt precedence climbing.
+    fn expression(&mut self) -> Result<Expr, String> {
+        self.equality()
+    }
+
+    fn equality(&mut self) -> Result<Expr, String> {
+        let mut left = self.comparison()?;
+        while self.match_any(&[
+            Token::EqualEqual,
+            Token::BangEqual,
+        ]) {
+            let op = self.previous().clone();
+            let right = self.comparison()?;
+            left = Expr::Binary {
+                left: Box::new(left),
+                op,
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn comparison(&mut self) -> Result<Expr, String> {
+        let mut left = self.term()?;
+        while self.match_any(&[
+            Token::Less,
+            Token::LessEqual,
+            Token::Greater,
+            Token::GreaterEqual,
+        ]) {
+            let op = self.previous().clone();
+            let right = self.term()?;
+            left = Expr::Binary {
+                left: Box::new(left),
+                op,
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn term(&mut self) -> Result<Expr, String> {
+        let mut left = self.unary()?;
+        while self.match_any(&[
+            Token::Plus,
+            Token::Minus,
+            Token::Star,
+            Token::Slashes,
+        ]) {
+            let op = self.previous().clone();
+            let right = self.unary()?;
+            left = Expr::Binary {
+                left: Box::new(left),
+                op,
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn unary(&mut self) -> Result<Expr, String> {
+        if self.match_any(&[Token::Minus, Token::Bang]) {
+            let op = self.previous().clone();
+            let right = self.unary()?;
+            return Ok(Expr::Unary { op, expr: Box::new(right) });
+        }
+        self.primary()
+    }
+
+    fn primary(&mut self) -> Result<Expr, String> {
+        if self.match_any(&[Token::Number(0.0), Token::Boolean(false)]) {
+            // Match sets previous to the matched token; reconstruct literal.
+            let tok = self.previous().clone();
+            return match tok {
+                Token::Number(n) => Ok(Expr::Number(n)),
+                Token::Boolean(b) => Ok(Expr::Boolean(b)),
+                _ => unreachable!(),
+            };
+        }
+        if self.match_token(&Token::String(String::new())) {
+            // String literal matched by token variant; extract value.
+            let tok = self.previous().clone();
+            if let Token::String(s) = tok {
+                return Ok(Expr::String(s));
+            }
+            unreachable!();
+        }
+        if self.match_token(&Token::Char('\0')) {
+            let tok = self.previous().clone();
+            if let Token::Char(c) = tok {
+                return Ok(Expr::Char(c));
+            }
+            unreachable!();
+        }
+        if self.match_keyword("true") {
+            return Ok(Expr::Boolean(true));
+        }
+        if self.match_keyword("false") {
+            return Ok(Expr::Boolean(false));
+        }
+        if self.match_token(&Token::Identifier(String::new())) {
+            let tok = self.previous().clone();
+            if let Token::Identifier(name) = tok {
+                return Ok(Expr::Variable(name));
+            }
+            unreachable!();
+        }
+        if self.match_token(&Token::LeftParen) {
+            let expr = self.expression()?;
+            self.expect_token(&Token::RightParen, "')'")?;
+            return Ok(expr);
+        }
+        Err(format!(
+            "unexpected token {:?} at position {}",
+            self.peek(),
+            self.current
+        ))
+    }
+
+    fn parse_type(&mut self) -> Result<Type, String> {
+        let tok = self.peek().ok_or_else(|| "unexpected end of input in type".to_string())?;
+        let ty = match tok {
+            Token::Keyword(ref s) if s == "i64" => Type::I64,
+            Token::Keyword(ref s) if s == "i32" => Type::I32,
+            Token::Keyword(ref s) if s == "bool" => Type::Bool,
+            Token::Keyword(ref s) if s == "f64" => Type::F64,
+            Token::Identifier(ref s) => Type::Named(s.clone(), Vec::new()),
+            _ => {
+                return Err(format!("unexpected type token {:?}", tok));
+            }
+        };
+        self.advance();
+        Ok(ty)
+    }
+
+    // ---- helpers ----
+
+    fn match_keyword(&mut self, keyword: &str) -> bool {
+        if let Some(Token::Keyword(ref s)) = self.peek() {
+            if s == keyword {
+                self.advance();
+                return true;
+            }
+        }
+        false
+    }
+
+    fn match_token(&mut self, expected: &Token) -> bool {
+        match (self.peek(), expected) {
+            (Some(a), b) if std::mem::discriminant(a) == std::mem::discriminant(b) => {
+                self.advance();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn match_any(&mut self, kinds: &[Token]) -> bool {
+        for kind in kinds {
+            if std::mem::discriminant(&self.peek().cloned().unwrap_or(Token::EOF))
+                == std::mem::discriminant(kind)
+            {
+                self.advance();
+                return true;
+            }
+        }
+        false
+    }
+
+    fn expect_identifier(&mut self) -> Result<String, String> {
+        match self.peek() {
+            Some(Token::Identifier(ref name)) => {
+                let name = name.clone();
+                self.advance();
+                Ok(name)
+            }
+            other => Err(format!("expected identifier, got {:?}", other)),
+        }
+    }
+
+    fn expect_token(&mut self, expected: &Token, what: &str) -> Result<(), String> {
+        if self.match_token(expected) {
+            Ok(())
+        } else {
+            Err(format!("expected {}, got {:?}", what, self.peek()))
+        }
+    }
+
+    fn consume_semicolon(&mut self) -> Result<(), String> {
+        self.expect_token(&Token::Semicolon, "';'")
+    }
+
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.current)
+    }
+
+    fn previous(&self) -> Token {
+        self.tokens[self.current.saturating_sub(1)].clone()
+    }
+
+    fn advance(&mut self) {
+        if !self.is_at_end() {
+            self.current += 1;
+        }
+    }
+
+    fn is_at_end(&self) -> bool {
+        matches!(self.peek(), Some(Token::EOF))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tok(t: Token) -> TokenWithLoc {
+        TokenWithLoc {
+            token: t,
+            location: crate::Location { start: 0, end: 0, line: 0, column: 0 },
+        }
+    }
+
+    #[test]
+    fn test_parse_simple_expression() {
+        let tokens = vec![
+            tok(Token::Number(1.0)),
+            tok(Token::Plus),
+            tok(Token::Number(2.0)),
+            tok(Token::Semicolon),
+            tok(Token::EOF),
+        ];
+        let mut p = Parser::new(tokens);
+        let stmts = p.parse_program().unwrap();
+        assert_eq!(stmts.len(), 1);
+        assert!(matches!(stmts[0], Stmt::Expr(_)));
+    }
+
+    #[test]
+    fn test_parse_let() {
+        let tokens = vec![
+            tok(Token::Keyword("let".to_string())),
+            tok(Token::Identifier("x".to_string())),
+            tok(Token::Equal),
+            tok(Token::Number(42.0)),
+            tok(Token::Semicolon),
+            tok(Token::EOF),
+        ];
+        let mut p = Parser::new(tokens);
+        let stmts = p.parse_program().unwrap();
+        assert_eq!(stmts.len(), 1);
+        assert!(matches!(stmts[0], Stmt::Let { .. }));
+    }
+}

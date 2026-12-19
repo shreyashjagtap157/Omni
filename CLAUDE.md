@@ -1,0 +1,297 @@
+# Omni — Project Instructions (CLAUDE.md)
+
+## 1. Purpose of this file
+
+This file is the standing instruction set for every person and every AI agent (sub-agent, specialist agent, persona-driven agent) working on the Omni programming language project. It defines the project identity, architecture, agent professions/personas/roles, development lifecycle, milestones and phases, git workflow, code and safety standards, and constraints. Read it in full before starting work. When in doubt, defer to this file and to `docs/status.md`.
+
+> **Highest goal:** Completion of the Omni programming language — a statically-typed, safety-critical language — with a native Rust/Cranelift compiler and a Python reference interpreter, progressing through defined milestones and phases to a production-grade, self-hosting toolchain.
+
+---
+
+## 2. Project identity
+
+| Field | Value |
+|---|---|
+| Name | Omni |
+| Description | Statically-typed programming language for safety-critical applications (memory safety, type safety, deterministic behavior, defined overflow, IEEE 754, reproducible builds) |
+| Repo path | `C:\Users\siddh\Downloads\ABC\Omni` |
+| GitHub | `https://github.com/shreyashjagtap157/Omni` (private) |
+| Default branch | `main` |
+| License | MIT (pending confirmation per `docs/status.md` §4) |
+| Bootstrap language | Rust |
+| Codegen framework | Cranelift 0.110 (cranelift-codegen, cranelift-frontend, cranelift-module, cranelift-object) |
+| Target lexicon | target-lexicon 0.12 (`Triple::host()`) |
+| Reference interpreter | Python 3.10+, `src/interpreter/interpret.py` |
+| Stage A | Complete (working core language; 19 tests: 8 unit + 11 conformance) |
+| Stage B | In Progress (production platform) |
+| Stage C | Not Started (self-hosting and compiler trust) |
+
+---
+
+## 3. Repository layout
+
+```
+Omni/                                         # project root
+├── CLAUDE.md                                 # this file — standing instructions
+├── README.md                                 # project overview & quick start
+├── LICENSE                                   # MIT (pending confirmation)
+├── Cargo.toml                                # Rust workspace root
+├── src/
+│   ├── interpreter/
+│   │   └── interpret.py                      # Python reference interpreter
+│   └── compiler/                             # Rust native compiler crate
+│       ├── Cargo.toml                        # compiler crate manifest
+│       ├── src/
+│       │   ├── lib.rs                        # lexer, tokens, AST, type checker (+ unit tests)
+│       │   ├── mir.rs                        # MIR: Inst, Block, Terminator, MirModule, MirBuilder, optimize()
+│       │   └── codegen.rs                    # Cranelift lowering + object file emission
+│       └── tests/
+│           └── conformance.rs                # differential tests vs Python interpreter (subprocess)
+├── docs/
+│   ├── status.md                             # stage milestones & acceptance criteria
+│   ├── spec.md                               # language specification (grammar, semantics)
+│   ├── compiler-design.md                    # compiler architecture & implementation plan
+│   ├── requirements-register.md
+│   ├── threat-model.md
+│   ├── tcb-inventory.md
+│   └── decisions/                            # architecture decision records
+├── docs/tutorials/                           # getting-started, language-basics
+└── docs/api/                                 # compiler-api, standard-library (planned)
+```
+
+---
+
+## 4. Build, test, and run commands
+
+Run all Rust commands from `src/compiler/`.
+
+```
+# Build (debug)
+cargo build
+
+# Build (release)
+cargo build --release
+
+# Full test suite (lib + integration)
+cargo test
+
+# Library unit tests only
+cargo test --lib
+
+# Conformance / differential tests vs Python interpreter
+cargo test --test conformance
+
+# A single test
+cargo test <test_name> -- --nocapture
+
+# Generate docs
+cargo doc --no-deps
+
+# Run the Python reference interpreter on a source file
+python3 src/interpreter/interpret.py path/to/file.omni
+
+# Check formatting
+cargo fmt --check
+
+# Run clippy lints
+cargo clippy --all-targets -- -D warnings
+```
+
+Pre-flight checklist before any commit: `cargo build`, `cargo test`, `cargo fmt --check`, `cargo clippy`.
+
+---
+
+## 5. Sub-agents: specialized professions, personas, and roles
+
+Whenever a task needs doing, spawn a sub-agent whose role matches the work. Use the smallest useful scope (one file, one test, one fix). Do not delegate work you can settle in one call; do not spawn several agents for work one call settles.
+
+### Agent registry
+
+| Role / persona | When to invoke | Typical scope |
+|---|---|---|
+| `code-modernization:code-reviewer` | Review a change for bugs, logic errors, security issues, convention adherence before committing | Any changed file; full diff review |
+| `code-modernization:code-simplifier` | Refactor recently modified code for clarity while preserving behavior | Recently edited files |
+| `code-modernization:test-engineer` | Add characterization, contract, or equivalence tests before/after a rewrite | Test files; conformance suite |
+| `feature-dev:code-architect` | Design a new feature architecture: files to create/modify, data flow, build sequence | New language feature, new compiler pass |
+| `feature-dev:code-explorer` | Trace execution paths, map architecture layers, document dependencies | Unknown code areas, trace a flow |
+| `general-purpose` | Research a keyword/file across many files when the first match is uncertain | Cross-repo lookup |
+| `code-modernization:security-auditor` | Security debt scan: OWASP Top 10, CWE, dependency CVEs, secrets, injection | Before modernizing or releasing |
+| `claude-security:claude-security` | Full security scan end to end producing patch files | Security review cycles |
+
+### How to invoke
+
+```
+Agent({
+  subagent_type: "<role from registry above>",
+  description: "<3-5 word task summary>",
+  prompt: "<brief: goal, what's already ruled out, relevant files, done criteria>"
+})
+```
+
+Brief every agent with: (1) the goal, (2) what is already ruled out, (3) relevant file paths, (4) what "done" looks like. One agent per independent task. Agents run concurrently when independent.
+
+### Persona guidance for safety-critical work
+
+When the task touches the compiler, codegen, type checker, or interpreter, the acting persona must adopt the **safety-critical systems engineer** mindset:
+
+- Assume every change can silently change generated code semantics.
+- Prefer explicit over implicit; reject undefined behavior.
+- Every new feature must have: spec entry, interpreter implementation first, conformance test, then compiler implementation.
+- Differential testing (Rust compiler vs Python interpreter) is the source of truth for semantics.
+- Document every design decision in `docs/decisions/`.
+
+---
+
+## 6. Development lifecycle — phases and milestones
+
+### Phase 0 — Project Genesis (complete)
+Language spec, reference interpreter, compiler design doc, Rust framework with lexer/parser/type checker.
+
+### Stage A — Working Core (complete)
+- [x] Language specification finalized (`docs/spec.md`)
+- [x] Reference interpreter passes conformance tests
+- [x] Native compiler framework: lexer, parser, type checker
+- [x] MIR implementation (three-address code IR)
+- [x] Conformance/differential test suite established
+- [x] Cranelift backend integration
+- [x] Object file emission
+
+Evidence: 19 tests passing (8 unit + 11 conformance), build clean, pushed to `origin/main` @ ab91cfc.
+
+### Stage B — Production Platform (in progress)
+- [ ] Full standard library
+- [ ] Optimized code generation (MIR optimizations: constant folding, copy propagation, dead code elimination to fixpoint)
+- [ ] Debug information (DWARF)
+- [ ] Profiling support
+- [ ] Package manager integration
+- [ ] Complete `JumpIf` → `Brif` branch lowering in `codegen.rs` (in-flight; see §11)
+
+### Stage C — Self-hosting and Compiler Trust (not started)
+- [ ] Compiler written in Omni
+- [ ] Cross-compilation support
+- [ ] Bootstrap verification
+- [ ] Compiler-as-library API
+- [ ] IDE tooling (LSP)
+
+### Phase cadence
+1. Spec change → `docs/spec.md`
+2. Implement in Python interpreter first (`src/interpreter/interpret.py`)
+3. Add conformance test (`src/compiler/tests/conformance.rs`)
+4. Implement in Rust compiler (`src/compiler/src/`)
+5. Add decision record (`docs/decisions/`)
+6. Update `docs/status.md` acceptance criteria
+7. Build + test + fmt + clippy → commit → push (only when user asks)
+
+---
+
+## 7. Git workflow — commit to remote properly
+
+### Branch rules
+- Work on a feature branch off `main` unless the task is a trivial fix directly on `main`.
+- Branch naming: `<type>/<short-description>` e.g. `feat/codegen-brif-lowering`, `fix/brz-unreachable`, `docs/claude-md`.
+- Never commit directly to `main` for feature work; use PRs.
+
+### Commit rules
+```
+# Stage only files you changed
+git add <specific files>
+
+# Commit
+git commit -m "<type>: <short summary>
+
+<body explaining why and what>
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>"
+```
+
+Commit types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `perf`, `security`.
+
+### Push rules
+- Push only when the user asks ("Update the remote git repo properly as well", "push", "commit and push").
+- `git push origin <branch-name>` — never force-push to `main`.
+- Do not make the private repo public.
+- Do not commit secrets: `.env`, `credentials.json`, `.claude/settings.local.json`, `*.pem`, `*.key`, `id_*`.
+
+### Pre-commit verification (run from `src/compiler/`)
+```
+cargo build
+cargo test
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+```
+
+---
+
+## 8. Code and safety standards (enterprise / space / military grade)
+
+### Safety-critical mandates
+- No undefined behavior from type errors; memory safety guaranteed at compile time.
+- Defined overflow behavior; IEEE 754 compliance; panic-on-error semantics.
+- Deterministic, reproducible builds with pinned toolchain versions.
+- Exhaustive handling of all edge cases; no silent fallthrough.
+
+### Code style
+- Follow existing code style in the file being edited.
+- Document public items; comment the "why", not the "what".
+- Keep diffs small and scoped to one concern.
+- Every public function/item needs a doc comment.
+
+### Testing mandates
+- Differential/conformance testing: Rust compiler output must match Python interpreter output.
+- Unique temp files per test invocation (Windows-safe names — no `=`, `<`, `>`).
+- No shared mutable state between tests.
+- Tests must pass on Windows (host platform).
+
+---
+
+## 9. Constraints (verbatim — do not violate)
+
+1. Do not commit files that likely contain secrets (`.env`, `credentials.json`, `.claude/settings.local.json`).
+2. License: MIT to be confirmed per §4 of `docs/status.md`.
+3. GitHub repo `shreyashjagtap157/Omni` is private — do not make it public.
+4. Push changes to `origin/main` only when the user asks.
+5. Reduce content shown outside thinking blocks to a minimum (file operations, command executions, and tool calls only; no narration).
+
+---
+
+## 10. Current in-flight work
+
+### `src/compiler/src/codegen.rs` — JumpIf → Brif branch lowering (BROKEN BUILD)
+
+`compile_module` was refactored to lower all MIR blocks into a single Cranelift function using `InstructionData::Brif`. Build fails on three calls unavailable on cranelift-frontend 0.110 `FunctionBuilder`/`FuncInstBuilder`:
+
+- `builder.br(*blk, &[])` — no `br` method (line ~143)
+- `builder.brz(c, *else_blk, &[])` — no `brz` method (line ~160)
+- `builder.ins().unreachable()` — no `unreachable` on `FuncInstBuilder` (line ~163)
+
+Fix approach: construct `InstructionData::Brif { opcode, arg, blocks: [BlockCall; 2] }` and insert via the inst-builder path (`builder.build(data, ir::INVALID)` or the `InsertBuilder` from `builder.ins()`), then `builder.seal_block()` + `builder.finalize()`. `block_map` and `layout_blocks()` already create blocks upfront and order then-target as fall-through successor.
+
+### Status
+- Build: failing (3 errors above) + pre-existing dead_code warnings only.
+- Tests: 19 passed before refactor (8 unit + 11 conformance); not re-run since break.
+- `docs/status.md`: Stage A Complete, Stage B In Progress.
+- Nothing committed or pushed since the refactor began.
+
+---
+
+## 11. Definition of done for any task
+
+- [] `cargo build` clean (no new errors)
+- [ ] `cargo test` passes (all unit + conformance)
+- [ ] `cargo fmt --check` clean
+- [ ] `cargo clippy --all-targets -- -D warnings` clean
+- [ ] Spec updated if language changed
+- [ ] Interpreter implemented first if semantics changed
+- [ ] Conformance test added/updated
+- [ ] Decision record added if architecture changed
+- [ ] `docs/status.md` acceptance criteria updated
+- [ ] Committed on a feature branch (not pushed unless user asks)
+
+---
+
+## 12. How to use these instructions
+
+- Every agent and every human: read §1–§9 before starting.
+- Match the task to a role in §5; spawn that agent with a tight brief.
+- Follow the lifecycle in §6; verify with §4; commit per §7; meet the bar in §11.
+- When the highest goal (language completion) advances a milestone, update `docs/status.md` and this file.
