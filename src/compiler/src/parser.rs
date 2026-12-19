@@ -199,6 +199,24 @@ impl Parser {
         self.primary()
     }
 
+    /// Call: `callee(args...)`. `primary` returns the callee; this wraps it.
+    fn finish_call(&mut self, callee: Expr) -> Result<Expr, String> {
+        let mut arguments = Vec::new();
+        if !self.match_token(&Token::RightParen) {
+            loop {
+                arguments.push(self.expression()?);
+                if !self.match_token(&Token::Comma) {
+                    break;
+                }
+            }
+        }
+        self.expect_token(&Token::RightParen, "')'")?;
+        Ok(Expr::Call {
+            callee: Box::new(callee),
+            arguments,
+        })
+    }
+
     fn primary(&mut self) -> Result<Expr, String> {
         if self.match_any(&[Token::Number(0.0), Token::Boolean(false)]) {
             // Match sets previous to the matched token; reconstruct literal.
@@ -233,6 +251,9 @@ impl Parser {
         if self.match_token(&Token::Identifier(String::new())) {
             let tok = self.previous().clone();
             if let Token::Identifier(name) = tok {
+                if self.match_token(&Token::LeftParen) {
+                    return self.finish_call(Expr::Variable(name));
+                }
                 return Ok(Expr::Variable(name));
             }
             unreachable!();

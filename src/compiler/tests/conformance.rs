@@ -14,7 +14,11 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Path to the Python reference interpreter, resolved relative to the crate root.
 fn interpreter_path() -> PathBuf {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    manifest_dir.join("..").join("..").join("src").join("interpret.py")
+    manifest_dir
+        .join("..")
+        .join("..")
+        .join("src")
+        .join("interpret.py")
 }
 
 /// Run the Python reference interpreter on `source` and return its stdout.
@@ -24,7 +28,10 @@ fn run_interpreter(source: &str) -> String {
 
     // Write the source to a temporary file and run the interpreter on it.
     // Use a unique file per invocation to avoid races between parallel tests.
-    let safe: String = source.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+    let safe: String = source
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .collect();
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     let temp_file = env::temp_dir().join(format!("omni_conformance_test_{n}_{safe}.omni"));
     fs::write(&temp_file, source).expect("write temp source file");
@@ -42,7 +49,10 @@ fn run_interpreter(source: &str) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
+    String::from_utf8_lossy(&output.stdout)
+        .replace("\r\n", "\n")
+        .trim()
+        .to_string()
 }
 
 // Test arithmetic operations against the reference interpreter.
@@ -96,6 +106,13 @@ fn test_not_false() {
 }
 
 // Test variable binding semantics against the reference interpreter.
+#[test]
+fn test_print() {
+    assert_eq!(run_interpreter("print(42)"), "42.0\nnil");
+    assert_eq!(run_interpreter("print(true, 3.5)"), "true 3.5\nnil");
+    assert_eq!(run_interpreter(r#"print("hello")"#), "hello\nnil");
+}
+
 #[test]
 fn test_variable_binding() {
     // The reference interpreter parses expressions, not statements;

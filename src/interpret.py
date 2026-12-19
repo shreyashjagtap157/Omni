@@ -404,6 +404,12 @@ class Block(Expr):
     value: Optional[Expr] = None
 
 
+@dataclass
+class Call(Expr):
+    callee: Expr
+    arguments: List[Expr]
+
+
 class Parser:
     """Parses tokens into an Abstract Syntax Tree."""
 
@@ -457,16 +463,23 @@ class Parser:
             right = self.unary()
             return Unary(operator, right)
 
-        return self.call() or self.primary()
+        return self.call_or_primary()
 
-    def call(self) -> Optional[Expr]:
+    def finish_call(self, callee: Expr) -> Expr:
+        arguments: List[Expr] = []
+        if not self.check((TokenKind.RIGHT_PAREN,)):
+            while True:
+                arguments.append(self.expression())
+                if not self.match(TokenKind.COMMA):
+                    break
+        self.consume(TokenKind.RIGHT_PAREN, "Expect ')' after arguments.")
+        return Call(callee, arguments)
+
+    def call_or_primary(self) -> Expr:
+        expr = self.primary()
         if self.match(TokenKind.LEFT_PAREN):
-            return self.finish_call()
-
-    def finish_call(self) -> Expr:
-        # Simple call without arguments for now
-        self.consume(TokenKind.RIGHT_PAREN, "Expect ')' after expression.")
-        return Literal(None)  # Placeholder
+            return self.finish_call(expr)
+        return expr
 
     def primary(self) -> Expr:
         if self.match(TokenKind.NUMBER):
@@ -510,7 +523,7 @@ class Parser:
         return self.tokens[self.current - 1]
 
     def consume(self, kind: TokenKind, message: str) -> Token:
-        if self.check(kind):
+        if self.check((kind,)):
             return self.advance()
         raise Exception(f"Line {self.peek().line}: {message}")
 
@@ -623,7 +636,35 @@ class Interpreter:
             self.environment.assign(expr.name, value)
             return value
 
+        elif isinstance(expr, Call):
+            return self._call(expr)
+
         return NilValue()
+
+    def _call(self, call: Call) -> Value:
+        name = call.callee
+        if isinstance(name, Variable):
+            name = name.name.lexeme
+
+        if name == "print":
+            args = [self.evaluate(a) for a in call.arguments]
+            parts = [self._stringify(v) for v in args]
+            print(" ".join(parts))
+            return NilValue()
+
+        raise Exception(f"Undefined function '{name}'")
+
+    @staticmethod
+    def _stringify(value: Value) -> str:
+        if isinstance(value, NumberValue):
+            return str(value.value)
+        if isinstance(value, BoolValue):
+            return "true" if value.value else "false"
+        if isinstance(value, StringValue):
+            return value.value
+        if isinstance(value, NilValue):
+            return "nil"
+        return str(value)
 
     def _literal_to_value(self, value: Any) -> Value:
         if value is None or value == '':

@@ -131,6 +131,24 @@ StructType     ::= Identifier ("<" Type ("," Type)* ">")?
 | Native Compiler | Planned | Complete | N/A |
 | Standard Library | Planned | N/A | N/A |
 
+## 6. Standard Library
+
+The standard library provides builtin functions available in every Omni program
+without an explicit import. Builtins are resolved by name during type checking
+and lowering; they have no user-visible source definition.
+
+### 6.1 Builtin: print
+
+| Signature | Semantics |
+|-----------|-----------|
+| `print(value: any)` | Writes the string representation of `value` to stdout followed by a newline. Returns `nil`. Accepts any type; booleans print as `true`/`false`, numbers as their decimal representation, strings verbatim. |
+
+### 6.2 Future builtins
+
+Additional builtins (numeric conversions, string operations, I/O) are planned
+for Stage B and will be added here with corresponding interpreter and compiler
+implementations before conformance tests are written.
+
 ## 7. Conformance Requirements
 
 The implementation must:

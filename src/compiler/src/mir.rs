@@ -607,6 +607,24 @@ impl MirBuilder {
                 }
                 Ok(dst)
             }
+            Expr::Call { callee, arguments } => {
+                if let Expr::Variable(name) = callee.as_ref() {
+                    if name == "print" {
+                        // print is a builtin side effect; evaluate arguments
+                        // (for type correctness / codegen insts) and return nil.
+                        for arg in arguments {
+                            self.emit_expr(arg)?;
+                        }
+                        let dst = self.next_reg();
+                        self.current_insts.push(Inst::Const {
+                            dst: dst.clone(),
+                            imm: Immediate::I64(0),
+                        });
+                        return Ok(dst);
+                    }
+                }
+                Err("User-defined function calls are not supported".to_string())
+            }
             _ => Err("Unsupported expression".to_string()),
         }
     }

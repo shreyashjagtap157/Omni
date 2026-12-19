@@ -416,6 +416,10 @@ pub enum Expr {
         body: Box<Expr>,
     },
     Block(Vec<Stmt>),
+    Call {
+        callee: Box<Expr>,
+        arguments: Vec<Expr>,
+    },
 }
 
 /// Statement
@@ -754,6 +758,23 @@ impl TypeChecker {
                     }
                 }
                 last_ty
+            }
+            Expr::Call { callee, arguments } => {
+                if let Expr::Variable(name) = callee.as_ref() {
+                    if name == "print" {
+                        for arg in arguments {
+                            self.check_expr(arg);
+                        }
+                        return Type::Nil;
+                    }
+                }
+                // User-defined calls are not yet supported; arguments still
+                // get type-checked so errors surface early.
+                let _ = self.check_expr(callee);
+                for arg in arguments {
+                    self.check_expr(arg);
+                }
+                Type::Unknown
             }
         }
     }
