@@ -1,0 +1,71 @@
+//! End-to-end tests: source → object file via the full Stage B pipeline.
+
+use omni_compiler::codegen::Codegen;
+use omni_compiler::lir;
+use omni_compiler::mir;
+use omni_compiler::parser::Parser;
+use omni_compiler::{Lexer, TypeChecker};
+
+fn compile_source(source: &str) -> Vec<u8> {
+    // Lex
+    let mut lexer = Lexer::new(source.to_string());
+    let tokens = lexer.lex();
+
+    // Parse
+    let mut parser = Parser::new(tokens);
+    let stmts = parser.parse_program().expect("parse failed");
+
+    // Type check
+    let mut tc = TypeChecker::new();
+    for stmt in &stmts {
+        tc.check_statement(stmt);
+    }
+    assert!(!tc.has_errors(), "type errors: {:?}", tc.errors());
+
+    // Lower to MIR
+    let builder = mir::MirBuilder::new();
+    let mut module = builder.build(&stmts).expect("MIR lowering failed");
+
+    // Optimize
+    mir::optimize(&mut module).expect("optimize failed");
+
+    // Lower to LIR
+    let _lir = lir::lower(&module).expect("LIR lowering failed");
+
+    // Codegen -> object
+    let cg = Codegen::new().expect("codegen init failed");
+    let product = cg.compile_module(&module).expect("codegen failed");
+    product.emit().expect("object emission failed")
+}
+
+#[test]
+fn test_e2e_const_return() {
+    // `let x = 42;` style: a single const then return (MIR Return from
+    // builder defaults). Use an expression statement producing a number.
+    let bytes = compile_source("42;");
+    assert!(!bytes.is_empty());
+}
+
+#[test]
+fn test_e2e_add() {
+    let bytes = compile_source("1 + 2;");
+    assert!(!bytes.is_empty());
+}
+
+#[test]
+fn test_e2e_let_and_if() {
+    let bytes = compile_source(
+        "let x = 1;\n\
+         if x == 1 { let y = 2; } else { let y = 3; }\n",
+    );
+    assert!(!bytes.is_empty());
+}
+
+#[test]
+fn test_e2e_while() {
+    let bytes = compile_source(
+        "let i = 0;\n\
+         while i < 3 { let i = i + 1; }\n",
+    );
+    assert!(!bytes.is_empty());
+}

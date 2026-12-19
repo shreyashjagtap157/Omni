@@ -14,10 +14,7 @@ pub struct Parser {
 impl Parser {
     pub fn new(tokens_with_loc: Vec<TokenWithLoc>) -> Self {
         let tokens: Vec<Token> = tokens_with_loc.into_iter().map(|t| t.token).collect();
-        Parser {
-            tokens,
-            current: 0,
-        }
+        Parser { tokens, current: 0 }
     }
 
     /// Parse a full program: a sequence of statements.
@@ -49,12 +46,19 @@ impl Parser {
             None
         };
         self.consume_semicolon()?;
-        Ok(Stmt::Let { name, ty, initializer })
+        Ok(Stmt::Let {
+            name,
+            ty,
+            initializer,
+        })
     }
 
     fn statement(&mut self) -> Result<Stmt, String> {
         if self.match_keyword("if") {
             return self.if_statement();
+        }
+        if self.match_keyword("while") {
+            return self.while_statement();
         }
         if self.match_keyword("return") {
             return self.return_statement();
@@ -100,6 +104,12 @@ impl Parser {
         }
     }
 
+    fn while_statement(&mut self) -> Result<Stmt, String> {
+        let condition = self.expression()?;
+        let body = self.block_or_single_stmt()?;
+        Ok(Stmt::While { condition, body })
+    }
+
     fn return_statement(&mut self) -> Result<Stmt, String> {
         let value = if self.match_token(&Token::Semicolon) {
             None
@@ -124,10 +134,7 @@ impl Parser {
 
     fn equality(&mut self) -> Result<Expr, String> {
         let mut left = self.comparison()?;
-        while self.match_any(&[
-            Token::EqualEqual,
-            Token::BangEqual,
-        ]) {
+        while self.match_any(&[Token::EqualEqual, Token::BangEqual]) {
             let op = self.previous().clone();
             let right = self.comparison()?;
             left = Expr::Binary {
@@ -160,12 +167,7 @@ impl Parser {
 
     fn term(&mut self) -> Result<Expr, String> {
         let mut left = self.unary()?;
-        while self.match_any(&[
-            Token::Plus,
-            Token::Minus,
-            Token::Star,
-            Token::Slashes,
-        ]) {
+        while self.match_any(&[Token::Plus, Token::Minus, Token::Star, Token::Slashes]) {
             let op = self.previous().clone();
             let right = self.unary()?;
             left = Expr::Binary {
@@ -181,7 +183,10 @@ impl Parser {
         if self.match_any(&[Token::Minus, Token::Bang]) {
             let op = self.previous().clone();
             let right = self.unary()?;
-            return Ok(Expr::Unary { op, expr: Box::new(right) });
+            return Ok(Expr::Unary {
+                op,
+                expr: Box::new(right),
+            });
         }
         self.primary()
     }
@@ -237,7 +242,9 @@ impl Parser {
     }
 
     fn parse_type(&mut self) -> Result<Type, String> {
-        let tok = self.peek().ok_or_else(|| "unexpected end of input in type".to_string())?;
+        let tok = self
+            .peek()
+            .ok_or_else(|| "unexpected end of input in type".to_string())?;
         let ty = match tok {
             Token::Keyword(ref s) if s == "i64" => Type::I64,
             Token::Keyword(ref s) if s == "i32" => Type::I32,
@@ -335,7 +342,12 @@ mod tests {
     fn tok(t: Token) -> TokenWithLoc {
         TokenWithLoc {
             token: t,
-            location: crate::Location { start: 0, end: 0, line: 0, column: 0 },
+            location: crate::Location {
+                start: 0,
+                end: 0,
+                line: 0,
+                column: 0,
+            },
         }
     }
 

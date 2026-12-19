@@ -4,9 +4,9 @@
 //! This is the Stage A native code compiler implementation.
 
 pub mod codegen;
+pub mod lir;
 pub mod mir;
 pub mod parser;
-
 
 /// Language tokens
 #[derive(Debug, Clone, PartialEq)]
@@ -22,20 +22,39 @@ pub enum Token {
     Keyword(String),
 
     /// Operators
-    Plus, Minus, Star, Slashes, Percent,
-    Equal, Bang,
-    Less, LessEqual, Greater, GreaterEqual,
-    EqualEqual, BangEqual,
-    PlusEqual, MinusEqual, StarEqual, SlashEqual,
+    Plus,
+    Minus,
+    Star,
+    Slashes,
+    Percent,
+    Equal,
+    Bang,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    EqualEqual,
+    BangEqual,
+    PlusEqual,
+    MinusEqual,
+    StarEqual,
+    SlashEqual,
 
     /// Delimiters
-    LeftParen, RightParen,
-    LeftBrace, RightBrace,
-    LeftBracket, RightBracket,
-    Comma, Semicolon, Colon, Dot,
+    LeftParen,
+    RightParen,
+    LeftBrace,
+    RightBrace,
+    LeftBracket,
+    RightBracket,
+    Comma,
+    Semicolon,
+    Colon,
+    Dot,
 
     /// Arrow operators
-    Arrow, FatArrow,
+    Arrow,
+    FatArrow,
 
     /// Special
     Question,
@@ -115,18 +134,6 @@ impl Lexer {
         }
     }
 
-    fn peek_next(&self) -> char {
-        if self.current + 1 >= self.source.len() {
-            '\0'
-        } else {
-            self.source[self.current + 1]
-        }
-    }
-
-    fn previous(&self) -> char {
-        self.source[self.current - 1]
-    }
-
     fn location(&self) -> Location {
         Location {
             start: self.start,
@@ -142,67 +149,139 @@ impl Lexer {
 
         match c {
             // Single character tokens
-            '(' => Some(TokenWithLoc { token: Token::LeftParen, location: loc }),
-            ')' => Some(TokenWithLoc { token: Token::RightParen, location: loc }),
-            '{' => Some(TokenWithLoc { token: Token::LeftBrace, location: loc }),
+            '(' => Some(TokenWithLoc {
+                token: Token::LeftParen,
+                location: loc,
+            }),
+            ')' => Some(TokenWithLoc {
+                token: Token::RightParen,
+                location: loc,
+            }),
+            '{' => Some(TokenWithLoc {
+                token: Token::LeftBrace,
+                location: loc,
+            }),
             '}' => {
                 self.advance(); // Move past closing brace
-                Some(TokenWithLoc { token: Token::RightBrace, location: loc })
+                Some(TokenWithLoc {
+                    token: Token::RightBrace,
+                    location: loc,
+                })
             }
-            '[' => Some(TokenWithLoc { token: Token::LeftBracket, location: loc }),
-            ']' => Some(TokenWithLoc { token: Token::RightBracket, location: loc }),
-            ',' => Some(TokenWithLoc { token: Token::Comma, location: loc }),
-            '.' => Some(TokenWithLoc { token: Token::Dot, location: loc }),
-            ';' => Some(TokenWithLoc { token: Token::Semicolon, location: loc }),
-            ':' => Some(TokenWithLoc { token: Token::Colon, location: loc }),
+            '[' => Some(TokenWithLoc {
+                token: Token::LeftBracket,
+                location: loc,
+            }),
+            ']' => Some(TokenWithLoc {
+                token: Token::RightBracket,
+                location: loc,
+            }),
+            ',' => Some(TokenWithLoc {
+                token: Token::Comma,
+                location: loc,
+            }),
+            '.' => Some(TokenWithLoc {
+                token: Token::Dot,
+                location: loc,
+            }),
+            ';' => Some(TokenWithLoc {
+                token: Token::Semicolon,
+                location: loc,
+            }),
+            ':' => Some(TokenWithLoc {
+                token: Token::Colon,
+                location: loc,
+            }),
 
             // Operators
             '+' => {
                 if self.peek() == '=' {
                     self.advance();
-                    Some(TokenWithLoc { token: Token::PlusEqual, location: loc })
+                    Some(TokenWithLoc {
+                        token: Token::PlusEqual,
+                        location: loc,
+                    })
                 } else {
-                    Some(TokenWithLoc { token: Token::Plus, location: loc })
+                    Some(TokenWithLoc {
+                        token: Token::Plus,
+                        location: loc,
+                    })
                 }
             }
             '-' => {
                 if self.peek() == '=' {
                     self.advance();
-                    Some(TokenWithLoc { token: Token::MinusEqual, location: loc })
+                    Some(TokenWithLoc {
+                        token: Token::MinusEqual,
+                        location: loc,
+                    })
                 } else if self.peek() == '>' {
                     self.advance();
-                    Some(TokenWithLoc { token: Token::Arrow, location: loc })
+                    Some(TokenWithLoc {
+                        token: Token::Arrow,
+                        location: loc,
+                    })
                 } else {
-                    Some(TokenWithLoc { token: Token::Minus, location: loc })
+                    Some(TokenWithLoc {
+                        token: Token::Minus,
+                        location: loc,
+                    })
                 }
             }
             '*' => {
                 if self.peek() == '=' {
                     self.advance();
-                    Some(TokenWithLoc { token: Token::StarEqual, location: loc })
+                    Some(TokenWithLoc {
+                        token: Token::StarEqual,
+                        location: loc,
+                    })
                 } else {
-                    Some(TokenWithLoc { token: Token::Star, location: loc })
+                    Some(TokenWithLoc {
+                        token: Token::Star,
+                        location: loc,
+                    })
                 }
             }
-            '/' => Some(TokenWithLoc { token: Token::Slashes, location: loc }),
+            '/' => Some(TokenWithLoc {
+                token: Token::Slashes,
+                location: loc,
+            }),
 
             // Comparators
-            '<' => Some(TokenWithLoc { token: Token::Less, location: loc }),
-            '>' => Some(TokenWithLoc { token: Token::Greater, location: loc }),
+            '<' => Some(TokenWithLoc {
+                token: Token::Less,
+                location: loc,
+            }),
+            '>' => Some(TokenWithLoc {
+                token: Token::Greater,
+                location: loc,
+            }),
             '=' => {
                 if self.peek() == '=' {
                     self.advance();
-                    Some(TokenWithLoc { token: Token::EqualEqual, location: loc })
+                    Some(TokenWithLoc {
+                        token: Token::EqualEqual,
+                        location: loc,
+                    })
                 } else {
-                    Some(TokenWithLoc { token: Token::Equal, location: loc })
+                    Some(TokenWithLoc {
+                        token: Token::Equal,
+                        location: loc,
+                    })
                 }
             }
             '!' => {
                 if self.peek() == '=' {
                     self.advance();
-                    Some(TokenWithLoc { token: Token::BangEqual, location: loc })
+                    Some(TokenWithLoc {
+                        token: Token::BangEqual,
+                        location: loc,
+                    })
                 } else {
-                    Some(TokenWithLoc { token: Token::Bang, location: loc })
+                    Some(TokenWithLoc {
+                        token: Token::Bang,
+                        location: loc,
+                    })
                 }
             }
 
@@ -217,7 +296,10 @@ impl Lexer {
             // Numbers
             c if c.is_ascii_digit() => {
                 let num = self.read_number();
-                Some(TokenWithLoc { token: Token::Number(num), location: loc })
+                Some(TokenWithLoc {
+                    token: Token::Number(num),
+                    location: loc,
+                })
             }
 
             // Identifiers and keywords
@@ -225,7 +307,7 @@ impl Lexer {
                 let ident = self.read_identifier();
                 Some(TokenWithLoc {
                     token: Self::keyword_or_identifier(&ident),
-                    location: loc
+                    location: loc,
                 })
             }
 
@@ -312,34 +394,74 @@ pub enum Expr {
 
     /// Variables and references
     Variable(String),
-    Unary { op: Token, expr: Box<Expr> },
-    Binary { left: Box<Expr>, op: Token, right: Box<Expr> },
+    Unary {
+        op: Token,
+        expr: Box<Expr>,
+    },
+    Binary {
+        left: Box<Expr>,
+        op: Token,
+        right: Box<Expr>,
+    },
 
     /// Control flow
-    If { condition: Box<Expr>, then_branch: Box<Expr>, else_branch: Option<Box<Expr>> },
-    Loop { body: Box<Expr> },
+    If {
+        condition: Box<Expr>,
+        then_branch: Box<Expr>,
+        else_branch: Option<Box<Expr>>,
+    },
+    Loop {
+        body: Box<Expr>,
+    },
     Block(Vec<Stmt>),
 }
 
 /// Statement
 #[derive(Debug, Clone)]
 pub enum Stmt {
-    Let { name: String, ty: Option<Type>, initializer: Option<Expr> },
+    Let {
+        name: String,
+        ty: Option<Type>,
+        initializer: Option<Expr>,
+    },
     Expr(Expr),
     Return(Option<Expr>),
     Block(Vec<Stmt>),
-    If { condition: Expr, then_branch: Vec<Stmt>, else_branch: Option<Vec<Stmt>> },
+    If {
+        condition: Expr,
+        then_branch: Vec<Stmt>,
+        else_branch: Option<Vec<Stmt>>,
+    },
+    While {
+        condition: Expr,
+        body: Vec<Stmt>,
+    },
 }
 
 /// Type representation
 #[derive(Debug, Clone, PartialEq)]
 pub enum Type {
     /// Numeric types
-    I8, I16, I32, I64, I128, Isize,
-    U8, U16, U32, U64, U128, Usize,
-    F32, F64,
+    I8,
+    I16,
+    I32,
+    I64,
+    I128,
+    Isize,
+    U8,
+    U16,
+    U32,
+    U64,
+    U128,
+    Usize,
+    F32,
+    F64,
     /// Other types
-    Bool, Char, String, Nil, Any,
+    Bool,
+    Char,
+    String,
+    Nil,
+    Any,
     /// Generic types
     Named(String, Vec<Type>),
     /// Function pointer
@@ -354,14 +476,41 @@ pub enum Type {
 
 impl Type {
     pub fn is_numeric(&self) -> bool {
-        matches!(self, Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::I128 | Type::Isize |
-                   Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize |
-                   Type::F32 | Type::F64)
+        matches!(
+            self,
+            Type::I8
+                | Type::I16
+                | Type::I32
+                | Type::I64
+                | Type::I128
+                | Type::Isize
+                | Type::U8
+                | Type::U16
+                | Type::U32
+                | Type::U64
+                | Type::U128
+                | Type::Usize
+                | Type::F32
+                | Type::F64
+        )
     }
 
     pub fn is_integer(&self) -> bool {
-        matches!(self, Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::I128 | Type::Isize |
-                   Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize)
+        matches!(
+            self,
+            Type::I8
+                | Type::I16
+                | Type::I32
+                | Type::I64
+                | Type::I128
+                | Type::Isize
+                | Type::U8
+                | Type::U16
+                | Type::U32
+                | Type::U64
+                | Type::U128
+                | Type::Usize
+        )
     }
 }
 
@@ -388,8 +537,15 @@ impl TypeChecker {
 
     pub fn check_statement(&mut self, stmt: &Stmt) -> Option<Type> {
         match stmt {
-            Stmt::Let { name, ty: expected_ty, initializer } => {
-                let init_ty = initializer.as_ref().map(|e| self.check_expr(e)).unwrap_or(Type::Unknown);
+            Stmt::Let {
+                name,
+                ty: expected_ty,
+                initializer,
+            } => {
+                let init_ty = initializer
+                    .as_ref()
+                    .map(|e| self.check_expr(e))
+                    .unwrap_or(Type::Unknown);
                 let actual_ty = if let Some(ref expected) = expected_ty {
                     expected.clone()
                 } else if init_ty != Type::Unknown {
@@ -400,9 +556,7 @@ impl TypeChecker {
                 self.types.push((name.clone(), actual_ty.clone()));
                 Some(actual_ty)
             }
-            Stmt::Expr(expr) => {
-                Some(self.check_expr(expr))
-            }
+            Stmt::Expr(expr) => Some(self.check_expr(expr)),
             Stmt::Return(_opt_expr) => {
                 None // Return expression handling in separate phase
             }
@@ -413,19 +567,52 @@ impl TypeChecker {
                 }
                 Some(last_ty)
             }
-            Stmt::If { condition, then_branch, else_branch } => {
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
                 let cond_ty = self.check_expr(condition);
-                if cond_ty != Type::Bool && cond_ty != Type::Unknown {
+                if !cond_ty.is_numeric() && cond_ty != Type::Bool && cond_ty != Type::Unknown {
                     self.errors.push(TypeError {
-                        message: "if condition must be boolean".to_string(),
-                        location: Location { start: 0, end: 0, line: 0, column: 0 },
+                        message: "if condition must be boolean or numeric".to_string(),
+                        location: Location {
+                            start: 0,
+                            end: 0,
+                            line: 0,
+                            column: 0,
+                        },
                     });
                 }
-                let then_ty = then_branch.iter().map(|s| self.check_statement(s).unwrap_or(Type::Nil)).last();
-                let else_ty = else_branch.as_ref().map(|b|
-                    b.iter().map(|s| self.check_statement(s).unwrap_or(Type::Nil)).last().unwrap_or(Type::Nil)
-                );
+                let then_ty = then_branch
+                    .iter()
+                    .map(|s| self.check_statement(s).unwrap_or(Type::Nil))
+                    .last();
+                let else_ty = else_branch.as_ref().map(|b| {
+                    b.iter()
+                        .map(|s| self.check_statement(s).unwrap_or(Type::Nil))
+                        .last()
+                        .unwrap_or(Type::Nil)
+                });
                 then_ty.or(else_ty).or(Some(Type::Unknown))
+            }
+            Stmt::While { condition, body } => {
+                let cond_ty = self.check_expr(condition);
+                if !cond_ty.is_numeric() && cond_ty != Type::Bool && cond_ty != Type::Unknown {
+                    self.errors.push(TypeError {
+                        message: "while condition must be boolean or numeric".to_string(),
+                        location: Location {
+                            start: 0,
+                            end: 0,
+                            line: 0,
+                            column: 0,
+                        },
+                    });
+                }
+                for stmt in body {
+                    self.check_statement(stmt);
+                }
+                Some(Type::Nil)
             }
         }
     }
@@ -437,12 +624,12 @@ impl TypeChecker {
             Expr::String(_) => Type::String,
             Expr::Char(_) => Type::Char,
             Expr::Nil => Type::Nil,
-            Expr::Variable(name) => {
-                self.types.iter()
-                    .find(|(n, _)| n == name)
-                    .map(|(_, t)| t.clone())
-                    .unwrap_or(Type::Unknown)
-            }
+            Expr::Variable(name) => self
+                .types
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, t)| t.clone())
+                .unwrap_or(Type::Unknown),
             Expr::Unary { op, expr } => {
                 let inner = self.check_expr(expr);
                 match op {
@@ -452,7 +639,12 @@ impl TypeChecker {
                         } else {
                             self.errors.push(TypeError {
                                 message: format!("cannot negate {:?}", inner),
-                                location: Location { start: 0, end: 0, line: 0, column: 0 },
+                                location: Location {
+                                    start: 0,
+                                    end: 0,
+                                    line: 0,
+                                    column: 0,
+                                },
                             });
                             Type::Unknown
                         }
@@ -463,7 +655,12 @@ impl TypeChecker {
                         } else {
                             self.errors.push(TypeError {
                                 message: "cannot apply not to non-boolean".to_string(),
-                                location: Location { start: 0, end: 0, line: 0, column: 0 },
+                                location: Location {
+                                    start: 0,
+                                    end: 0,
+                                    line: 0,
+                                    column: 0,
+                                },
                             });
                             Type::Unknown
                         }
@@ -476,17 +673,33 @@ impl TypeChecker {
                 let right_ty = self.check_expr(right);
 
                 match op {
-                    Token::Plus | Token::Minus | Token::Star | Token::Slashes | Token::Percent |
-                    Token::Less | Token::LessEqual | Token::Greater | Token::GreaterEqual |
-                    Token::EqualEqual | Token::BangEqual => {
+                    Token::Plus
+                    | Token::Minus
+                    | Token::Star
+                    | Token::Slashes
+                    | Token::Percent
+                    | Token::Less
+                    | Token::LessEqual
+                    | Token::Greater
+                    | Token::GreaterEqual
+                    | Token::EqualEqual
+                    | Token::BangEqual => {
                         if left_ty == right_ty {
                             left_ty
                         } else if left_ty.is_numeric() && right_ty.is_numeric() {
                             Type::F64
                         } else {
                             self.errors.push(TypeError {
-                                message: format!("type mismatch in binary operation: {:?} vs {:?}", left_ty, right_ty),
-                                location: Location { start: 0, end: 0, line: 0, column: 0 },
+                                message: format!(
+                                    "type mismatch in binary operation: {:?} vs {:?}",
+                                    left_ty, right_ty
+                                ),
+                                location: Location {
+                                    start: 0,
+                                    end: 0,
+                                    line: 0,
+                                    column: 0,
+                                },
                             });
                             Type::Unknown
                         }
@@ -494,17 +707,33 @@ impl TypeChecker {
                     _ => Type::Unknown,
                 }
             }
-            Expr::If { condition, then_branch, else_branch } => {
+            Expr::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
                 let cond_ty = self.check_expr(condition);
-                if cond_ty != Type::Bool && cond_ty != Type::Unknown {
+                if !cond_ty.is_numeric() && cond_ty != Type::Bool && cond_ty != Type::Unknown {
                     self.errors.push(TypeError {
-                        message: "if condition must be boolean".to_string(),
-                        location: Location { start: 0, end: 0, line: 0, column: 0 },
+                        message: "if condition must be boolean or numeric".to_string(),
+                        location: Location {
+                            start: 0,
+                            end: 0,
+                            line: 0,
+                            column: 0,
+                        },
                     });
                 }
                 let then_ty = self.check_expr(then_branch);
-                let else_ty = else_branch.as_ref().map(|e| self.check_expr(e)).unwrap_or(Type::Nil);
-                if then_ty == else_ty { then_ty } else { Type::Unknown }
+                let else_ty = else_branch
+                    .as_ref()
+                    .map(|e| self.check_expr(e))
+                    .unwrap_or(Type::Nil);
+                if then_ty == else_ty {
+                    then_ty
+                } else {
+                    Type::Unknown
+                }
             }
             Expr::Loop { body } => {
                 self.check_expr(body);
@@ -547,7 +776,10 @@ mod tests {
         let tokens = lexer.lex();
 
         assert!(matches!(tokens[0].token, Token::Number(42.0)));
-        assert!(matches!(tokens[1].token, Token::Number(3.14)));
+        assert!(matches!(
+            tokens[1].token,
+            Token::Number(std::f64::consts::PI)
+        ));
         assert!(matches!(tokens[2].token, Token::Minus));
     }
 
