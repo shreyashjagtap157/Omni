@@ -36,7 +36,7 @@ None - Project Genesis established, Stage A in progress.
 ## Blocks
 None - all tasks proceeding.
 
-## Stage A: Working Core (In Progress)
+## Stage A: Working Core (Complete)
 Completed:
 1. Language specification - v1.0.0-alpha (docs/spec.md)
 2. Reference interpreter - Python implementation (src/interpret.py)
@@ -56,7 +56,7 @@ Implementation Plan:
 - [x] Reference interpreter passes conformance tests
 - [x] Native compiler framework with lexer, parser, type checker (all tests passing)
 - [x] MIR implementation for code generation pipeline
-- [ ] Conformance/differential test suites established
+- [x] Conformance/differential test suites established
 - [x] Cranelift backend integration
 - [x] Object file emission
 
