@@ -258,6 +258,12 @@ impl Parser {
             }
             unreachable!();
         }
+        if self.match_keyword("type") {
+            if self.match_token(&Token::LeftParen) {
+                return self.finish_call(Expr::Variable("type".to_string()));
+            }
+            return Ok(Expr::Variable("type".to_string()));
+        }
         if self.match_token(&Token::LeftParen) {
             let expr = self.expression()?;
             self.expect_token(&Token::RightParen, "')'")?;

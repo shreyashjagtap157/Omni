@@ -143,11 +143,29 @@ and lowering; they have no user-visible source definition.
 |-----------|-----------|
 | `print(value: any)` | Writes the string representation of `value` to stdout followed by a newline. Returns `nil`. Accepts any type; booleans print as `true`/`false`, numbers as their decimal representation, strings verbatim. |
 
-### 6.2 Future builtins
+### 6.2 Builtin: len
 
-Additional builtins (numeric conversions, string operations, I/O) are planned
-for Stage B and will be added here with corresponding interpreter and compiler
-implementations before conformance tests are written.
+| Signature | Semantics |
+|-----------|-----------|
+| `len(value: any)` | Returns the number of characters in `value` as a number. Requires a string; raises a runtime error for any other type. |
+
+### 6.3 Builtin: type
+
+| Signature | Semantics |
+|-----------|-----------|
+| `type(value: any)` | Returns a string naming the runtime type of `value`: `"number"`, `"bool"`, `"string"`, or `"nil"`. |
+
+### 6.4 Builtin: int
+
+| Signature | Semantics |
+|-----------|-----------|
+| `int(value: any)` | Converts `value` to an integer (truncates toward zero). Booleans become `0`/`1`, strings are parsed as numbers, `nil` becomes `0`. |
+
+### 6.5 Builtin: float
+
+| Signature | Semantics |
+|-----------|-----------|
+| `float(value: any)` | Converts `value` to a floating-point number. Booleans become `0.0`/`1.0`, strings are parsed as numbers, `nil` becomes `0.0`. |
 
 ## 7. Conformance Requirements
 

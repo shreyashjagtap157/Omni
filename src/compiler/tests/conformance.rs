@@ -120,6 +120,36 @@ fn test_variable_binding() {
     assert_eq!(run_interpreter("42"), "42.0");
 }
 
+// Test standard library builtins against the reference interpreter.
+#[test]
+fn test_len() {
+    assert_eq!(run_interpreter(r#"len("hello")"#), "5.0");
+    assert_eq!(run_interpreter(r#"len("")"#), "0.0");
+    assert_eq!(run_interpreter(r#"len("abc")"#), "3.0");
+}
+
+#[test]
+fn test_type() {
+    assert_eq!(run_interpreter("type(42)"), "number");
+    assert_eq!(run_interpreter("type(true)"), "bool");
+    assert_eq!(run_interpreter(r#"type("hi")"#), "string");
+    assert_eq!(run_interpreter("type(nil)"), "nil");
+}
+
+#[test]
+fn test_int() {
+    assert_eq!(run_interpreter("int(3.7)"), "3.0");
+    assert_eq!(run_interpreter("int(true)"), "1.0");
+    assert_eq!(run_interpreter("int(nil)"), "0.0");
+}
+
+#[test]
+fn test_float() {
+    assert_eq!(run_interpreter("float(3)"), "3.0");
+    assert_eq!(run_interpreter("float(true)"), "1.0");
+    assert_eq!(run_interpreter("float(nil)"), "0.0");
+}
+
 #[test]
 fn test_variable_shadowing() {
     // Shadowing is a language-semantics concern; verify the constant.

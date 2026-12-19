@@ -85,6 +85,7 @@ class TokenKind(Enum):
     LOOP = auto()
     BREAK = auto()
     CONTINUE = auto()
+    NIL = auto()
     ARROW = auto()  # =>
     FAT_ARROW = auto()  # =>
     QUESTION = auto()  # ?
@@ -139,6 +140,7 @@ class Lexer:
         "loop": TokenKind.LOOP,
         "break": TokenKind.BREAK,
         "continue": TokenKind.CONTINUE,
+        "nil": TokenKind.NIL,
     }
 
     def __init__(self, source: str):
@@ -494,6 +496,10 @@ class Parser:
             return Literal(self.previous().literal)
         elif self.match(TokenKind.IDENTIFIER):
             return Variable(self.previous())
+        elif self.match(TokenKind.TYPE):
+            return Variable(self.previous())
+        elif self.match(TokenKind.NIL):
+            return Literal(None)
 
         return Literal(None)
 
@@ -652,6 +658,60 @@ class Interpreter:
             print(" ".join(parts))
             return NilValue()
 
+        if name == "len":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 1:
+                raise Exception(f"len expects exactly 1 argument, got {len(args)}")
+            value = args[0]
+            if not isinstance(value, StringValue):
+                raise Exception(f"len expects a string, got {type(value).__name__}")
+            return NumberValue(float(len(value.value)))
+
+        if name == "type":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 1:
+                raise Exception(f"type expects exactly 1 argument, got {len(args)}")
+            value = args[0]
+            if isinstance(value, NumberValue):
+                return StringValue("number")
+            if isinstance(value, BoolValue):
+                return StringValue("bool")
+            if isinstance(value, StringValue):
+                return StringValue("string")
+            if isinstance(value, NilValue):
+                return StringValue("nil")
+            return StringValue("nil")
+
+        if name == "int":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 1:
+                raise Exception(f"int expects exactly 1 argument, got {len(args)}")
+            value = args[0]
+            if isinstance(value, NumberValue):
+                return NumberValue(float(int(value.value)))
+            if isinstance(value, BoolValue):
+                return NumberValue(1.0 if value.value else 0.0)
+            if isinstance(value, StringValue):
+                return NumberValue(float(int(float(value.value))))
+            if isinstance(value, NilValue):
+                return NumberValue(0.0)
+            return NumberValue(0.0)
+
+        if name == "float":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 1:
+                raise Exception(f"float expects exactly 1 argument, got {len(args)}")
+            value = args[0]
+            if isinstance(value, NumberValue):
+                return NumberValue(float(value.value))
+            if isinstance(value, BoolValue):
+                return NumberValue(1.0 if value.value else 0.0)
+            if isinstance(value, StringValue):
+                return NumberValue(float(value.value))
+            if isinstance(value, NilValue):
+                return NumberValue(0.0)
+            return NumberValue(0.0)
+
         raise Exception(f"Undefined function '{name}'")
 
     @staticmethod
@@ -667,7 +727,7 @@ class Interpreter:
         return str(value)
 
     def _literal_to_value(self, value: Any) -> Value:
-        if value is None or value == '':
+        if value is None:
             return NilValue()
         elif isinstance(value, bool):
             return BoolValue(value)

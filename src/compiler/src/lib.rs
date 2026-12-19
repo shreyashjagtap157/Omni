@@ -302,6 +302,15 @@ impl Lexer {
                 })
             }
 
+            // Strings
+            '"' => {
+                let s = self.read_string();
+                Some(TokenWithLoc {
+                    token: Token::String(s),
+                    location: loc,
+                })
+            }
+
             // Identifiers and keywords
             c if c.is_alphabetic() || c == '_' => {
                 let ident = self.read_identifier();
@@ -313,6 +322,19 @@ impl Lexer {
 
             _ => None,
         }
+    }
+
+    fn read_string(&mut self) -> String {
+        while !self.is_at_end() && self.peek() != '"' {
+            self.advance();
+        }
+        if !self.is_at_end() {
+            self.advance(); // closing "
+        }
+        let slice: String = self.source[self.start + 1..self.current - 1]
+            .iter()
+            .collect();
+        slice
     }
 
     fn read_number(&mut self) -> f64 {
@@ -761,11 +783,32 @@ impl TypeChecker {
             }
             Expr::Call { callee, arguments } => {
                 if let Expr::Variable(name) = callee.as_ref() {
-                    if name == "print" {
-                        for arg in arguments {
-                            self.check_expr(arg);
+                    match name.as_str() {
+                        "print" => {
+                            for arg in arguments {
+                                self.check_expr(arg);
+                            }
+                            return Type::Nil;
                         }
-                        return Type::Nil;
+                        "len" => {
+                            for arg in arguments {
+                                self.check_expr(arg);
+                            }
+                            return Type::F64;
+                        }
+                        "type" => {
+                            for arg in arguments {
+                                self.check_expr(arg);
+                            }
+                            return Type::String;
+                        }
+                        "int" | "float" => {
+                            for arg in arguments {
+                                self.check_expr(arg);
+                            }
+                            return Type::F64;
+                        }
+                        _ => {}
                     }
                 }
                 // User-defined calls are not yet supported; arguments still

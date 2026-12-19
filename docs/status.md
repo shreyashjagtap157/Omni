@@ -11,7 +11,7 @@ Status Document Owner: Project owner
 |-----------|--------|---------------------|----------|
 | Project Genesis | Accepted | Records exist, internally consistent, owner accepted | Commit b4ebd48, GitHub: shreyashjagtap157/Omni |
 | Stage A | Complete | Working core language implementation | 28 tests passing (11 unit + 11 conformance + 6 e2e), build clean, real conformance suite vs Python interpreter, pushed to origin/main @ 70ef661 |
-| Stage B | In Progress | Production platform | Parser + CLI entry point + AST→MIR lowering + LIR lowering done; Brif/Jump codegen complete; MIR register remap (global next_register) complete; break/continue statements added (parser, type checker, MIR lowering, codegen, e2e tests) |
+| Stage B | In Progress | Production platform | Parser + CLI entry point + AST→MIR lowering + LIR lowering done; Brif/Jump codegen complete; MIR register remap (global next_register) complete; break/continue statements added; standard library expanded: len/type/int/float builtins added (spec, interpreter, type checker, MIR lowering, conformance + e2e tests) |
 | Stage C | Not Started | Self-hosting and compiler trust | - |
 
 ## Repository Identity

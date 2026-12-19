@@ -104,3 +104,27 @@ fn test_e2e_continue() {
     );
     assert!(!bytes.is_empty());
 }
+
+#[test]
+fn test_e2e_len() {
+    let bytes = compile_source(r#"len("hello");"#);
+    assert!(!bytes.is_empty());
+}
+
+#[test]
+fn test_e2e_type() {
+    let bytes = compile_source("type(42);");
+    assert!(!bytes.is_empty());
+}
+
+#[test]
+fn test_e2e_int() {
+    let bytes = compile_source("int(3.7);");
+    assert!(!bytes.is_empty());
+}
+
+#[test]
+fn test_e2e_float() {
+    let bytes = compile_source("float(3);");
+    assert!(!bytes.is_empty());
+}

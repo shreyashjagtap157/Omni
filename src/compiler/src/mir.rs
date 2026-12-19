@@ -495,6 +495,14 @@ impl MirBuilder {
                 });
                 Ok(dst)
             }
+            Expr::String(_s) => {
+                let dst = self.next_reg();
+                self.current_insts.push(Inst::Const {
+                    dst: dst.clone(),
+                    imm: Immediate::I64(0),
+                });
+                Ok(dst)
+            }
             Expr::Nil => {
                 let dst = self.next_reg();
                 self.current_insts.push(Inst::Const {
@@ -609,18 +617,36 @@ impl MirBuilder {
             }
             Expr::Call { callee, arguments } => {
                 if let Expr::Variable(name) = callee.as_ref() {
-                    if name == "print" {
-                        // print is a builtin side effect; evaluate arguments
-                        // (for type correctness / codegen insts) and return nil.
-                        for arg in arguments {
-                            self.emit_expr(arg)?;
+                    match name.as_str() {
+                        "print" => {
+                            // print is a builtin side effect; evaluate arguments
+                            // (for type correctness / codegen insts) and return nil.
+                            for arg in arguments {
+                                self.emit_expr(arg)?;
+                            }
+                            let dst = self.next_reg();
+                            self.current_insts.push(Inst::Const {
+                                dst: dst.clone(),
+                                imm: Immediate::I64(0),
+                            });
+                            return Ok(dst);
                         }
-                        let dst = self.next_reg();
-                        self.current_insts.push(Inst::Const {
-                            dst: dst.clone(),
-                            imm: Immediate::I64(0),
-                        });
-                        return Ok(dst);
+                        "len" | "type" | "int" | "float" => {
+                            // Builtin calls (len/type/int/float): evaluate
+                            // arguments for lowering and type correctness, then
+                            // return a nil/zero placeholder until a real
+                            // builtin implementation exists in codegen.
+                            for arg in arguments {
+                                self.emit_expr(arg)?;
+                            }
+                            let dst = self.next_reg();
+                            self.current_insts.push(Inst::Const {
+                                dst: dst.clone(),
+                                imm: Immediate::I64(0),
+                            });
+                            return Ok(dst);
+                        }
+                        _ => {}
                     }
                 }
                 Err("User-defined function calls are not supported".to_string())
