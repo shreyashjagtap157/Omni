@@ -84,6 +84,14 @@ fn test_e2e_break() {
 }
 
 #[test]
+fn test_e2e_print() {
+    // print is a builtin side effect; the compiler should lower it to an
+    // object file without error.
+    let bytes = compile_source("print(42);");
+    assert!(!bytes.is_empty());
+}
+
+#[test]
 fn test_e2e_continue() {
     // Continue skips the rest of the body; loop still runs to i == 3.
     let bytes = compile_source(
