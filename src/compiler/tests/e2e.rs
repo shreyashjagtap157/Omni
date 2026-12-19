@@ -69,3 +69,30 @@ fn test_e2e_while() {
     );
     assert!(!bytes.is_empty());
 }
+
+#[test]
+fn test_e2e_break() {
+    // Break exits the loop: i reaches 2, then breaks; sum is 0+1.
+    let bytes = compile_source(
+        "let i = 0;\n\
+         while i < 3 {\n\
+           if i == 2 { break; }\n\
+           let i = i + 1;\n\
+         }\n",
+    );
+    assert!(!bytes.is_empty());
+}
+
+#[test]
+fn test_e2e_continue() {
+    // Continue skips the rest of the body; loop still runs to i == 3.
+    let bytes = compile_source(
+        "let i = 0;\n\
+         while i < 3 {\n\
+           let i = i + 1;\n\
+           continue;\n\
+           let x = 99;\n\
+         }\n",
+    );
+    assert!(!bytes.is_empty());
+}

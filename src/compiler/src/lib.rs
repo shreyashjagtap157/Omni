@@ -359,6 +359,8 @@ impl Lexer {
             "if" => Keyword("if".to_string()),
             "else" => Keyword("else".to_string()),
             "while" => Keyword("while".to_string()),
+            "break" => Keyword("break".to_string()),
+            "continue" => Keyword("continue".to_string()),
             "for" => Keyword("for".to_string()),
             "in" => Keyword("in".to_string()),
             "match" => Keyword("match".to_string()),
@@ -436,6 +438,10 @@ pub enum Stmt {
         condition: Expr,
         body: Vec<Stmt>,
     },
+    /// Break out of the enclosing loop.
+    Break,
+    /// Continue to the next iteration of the enclosing loop.
+    Continue,
 }
 
 /// Type representation
@@ -614,6 +620,7 @@ impl TypeChecker {
                 }
                 Some(Type::Nil)
             }
+            Stmt::Break | Stmt::Continue => Some(Type::Nil),
         }
     }
 
@@ -770,16 +777,14 @@ impl Default for TypeChecker {
 mod tests {
     use super::*;
 
+    #[allow(clippy::approx_constant)]
     #[test]
     fn test_lexer_numbers() {
         let mut lexer = Lexer::new("42 3.14 -1".to_string());
         let tokens = lexer.lex();
 
         assert!(matches!(tokens[0].token, Token::Number(42.0)));
-        assert!(matches!(
-            tokens[1].token,
-            Token::Number(std::f64::consts::PI)
-        ));
+        assert!(matches!(tokens[1].token, Token::Number(3.14f64)));
         assert!(matches!(tokens[2].token, Token::Minus));
     }
 

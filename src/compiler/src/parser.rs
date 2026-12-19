@@ -60,6 +60,14 @@ impl Parser {
         if self.match_keyword("while") {
             return self.while_statement();
         }
+        if self.match_keyword("break") {
+            self.consume_semicolon()?;
+            return Ok(Stmt::Break);
+        }
+        if self.match_keyword("continue") {
+            self.consume_semicolon()?;
+            return Ok(Stmt::Continue);
+        }
         if self.match_keyword("return") {
             return self.return_statement();
         }

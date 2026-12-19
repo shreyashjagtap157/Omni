@@ -181,6 +181,14 @@ pub enum Terminator {
     Return {
         value: Option<Value>,
     },
+    /// Break out of the enclosing loop (jump to its exit block).
+    Break {
+        target: String,
+    },
+    /// Continue to the next iteration (jump to its condition re-check block).
+    Continue {
+        target: String,
+    },
     Unreachable,
 }
 
@@ -200,6 +208,8 @@ pub struct MirBuilder {
     vars: HashMap<String, Value>,
     block_ids: usize,
     next_register: usize,
+    /// Stack of (continue_target, break_target) for enclosing loops.
+    loop_stack: Vec<(String, String)>,
 }
 
 impl MirBuilder {
@@ -211,6 +221,7 @@ impl MirBuilder {
             vars: HashMap::new(),
             block_ids: 0,
             next_register: 0,
+            loop_stack: Vec::new(),
         }
     }
 
@@ -307,12 +318,17 @@ impl MirBuilder {
             Stmt::While { condition, body } => {
                 let body_block = format!("while_body{}", self.block_ids);
                 self.block_ids += 1;
+                let recheck_block = format!("while_recheck{}", self.block_ids);
+                self.block_ids += 1;
                 let exit_block = format!("while_exit{}", self.block_ids);
                 self.block_ids += 1;
 
-                // Current block ends with JumpIf(cond) -> body/exit. The
-                // condition is evaluated here using the variable values in
-                // effect before the loop body runs.
+                // Push loop targets so break/continue inside the body can
+                // target the condition re-check / exit blocks.
+                self.loop_stack
+                    .push((recheck_block.clone(), exit_block.clone()));
+
+                // Current block ends with JumpIf(cond) -> body/exit.
                 let parent_id = self.current_block.take().unwrap();
                 let cond = self.emit_expr(condition)?;
                 let parent_block = Block {
@@ -326,17 +342,34 @@ impl MirBuilder {
                 };
                 self.blocks.insert(parent_id.clone(), parent_block);
 
-                // Body block: run statements, then re-check the condition
-                // here (do-while style) so that any variable updates made in
-                // the body are visible to the re-check in the same block.
+                // Body block: run statements.
                 self.current_block = Some(body_block.clone());
                 self.current_insts = Vec::new();
                 for s in body {
                     self.emit_stmt(s)?;
                 }
+
+                // Terminate the open body block so control reaches the
+                // re-check block. A `break`/`continue` already finalized the
+                // body (or left current_block on exit/recheck); a structured
+                // statement such as `if` may have moved current_block to a
+                // merge block, which we also route to the re-check.
+                if let Some(ref current) = self.current_block {
+                    if current == &body_block
+                        || (current != &exit_block && current != &recheck_block)
+                    {
+                        self.finalize_block(Terminator::Jump {
+                            target: recheck_block.clone(),
+                        });
+                    }
+                }
+
+                // Re-check block: JumpIf(cond) -> body / exit.
+                self.current_block = Some(recheck_block.clone());
+                self.current_insts = Vec::new();
                 let cond = self.emit_expr(condition)?;
-                let body_obj = Block {
-                    id: body_block.clone(),
+                let recheck_obj = Block {
+                    id: recheck_block.clone(),
                     insts: std::mem::take(&mut self.current_insts),
                     terminator: Some(Terminator::JumpIf {
                         cond,
@@ -344,10 +377,37 @@ impl MirBuilder {
                         else_target: exit_block.clone(),
                     }),
                 };
-                self.blocks.insert(body_block.clone(), body_obj);
+                self.blocks.insert(recheck_block.clone(), recheck_obj);
+
+                // Pop the loop targets now that the body is fully lowered.
+                self.loop_stack.pop();
 
                 // Continue in exit block.
                 self.current_block = Some(exit_block);
+                self.current_insts = Vec::new();
+            }
+            Stmt::Break => {
+                let (_continue_target, exit_block) = self
+                    .loop_stack
+                    .last()
+                    .ok_or_else(|| "break outside of loop".to_string())?;
+                let target = exit_block.clone();
+                self.finalize_block(Terminator::Break {
+                    target: target.clone(),
+                });
+                self.current_block = Some(target);
+                self.current_insts = Vec::new();
+            }
+            Stmt::Continue => {
+                let (continue_target, _exit_block) = self
+                    .loop_stack
+                    .last()
+                    .ok_or_else(|| "continue outside of loop".to_string())?;
+                let target = continue_target.clone();
+                self.finalize_block(Terminator::Continue {
+                    target: target.clone(),
+                });
+                self.current_block = Some(target);
                 self.current_insts = Vec::new();
             }
             Stmt::If {
@@ -998,7 +1058,10 @@ fn read_values(inst: &Inst, used: &mut HashSet<usize>) {
 
 fn read_terminator(term: &Terminator, used: &mut HashSet<usize>) {
     match term {
-        Terminator::Jump { .. } | Terminator::Unreachable => {}
+        Terminator::Jump { .. }
+        | Terminator::Unreachable
+        | Terminator::Break { .. }
+        | Terminator::Continue { .. } => {}
         Terminator::JumpIf { cond, .. } => {
             mark(cond, used);
         }

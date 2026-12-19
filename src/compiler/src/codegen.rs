@@ -163,6 +163,19 @@ impl Codegen {
                         types::INVALID,
                     );
                 }
+                Some(Terminator::Break { target }) | Some(Terminator::Continue { target }) => {
+                    let blk = block_map.get(target).ok_or_else(|| CodegenError {
+                        message: format!("unknown break/continue target {target}"),
+                    })?;
+                    let dest = builder.func.dfg.block_call(*blk, &[]);
+                    builder.ins().build(
+                        InstructionData::Jump {
+                            opcode: Opcode::Jump,
+                            destination: dest,
+                        },
+                        types::INVALID,
+                    );
+                }
                 Some(Terminator::JumpIf {
                     cond,
                     then_target,
