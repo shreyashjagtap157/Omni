@@ -4,6 +4,7 @@
 //! This is the Stage A native code compiler implementation.
 
 pub mod codegen;
+pub mod dwarf;
 pub mod lir;
 pub mod mir;
 pub mod parser;

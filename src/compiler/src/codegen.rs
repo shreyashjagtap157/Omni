@@ -3,6 +3,7 @@
 //! Stage B: Cranelift-based native code generation with object file emission.
 //! Lowers MIR (three-address code) to Cranelift IR, then emits an object file.
 
+use crate::dwarf;
 use crate::mir::{Immediate, Inst, MirModule, Terminator, Value};
 use cranelift_codegen::ir::{
     self, condcodes::IntCC, types, FuncRef, InstructionData, Opcode, TrapCode, UserExternalName,
@@ -241,7 +242,19 @@ impl Codegen {
                 message: format!("failed to define module function: {e}"),
             })?;
 
-        Ok(self.module.finish())
+        let mut product = self.module.finish();
+        // Attach DWARF debug sections describing the exported omni_main
+        // function. cranelift-object 0.110 has no DWARF support, so we
+        // hand-emit .debug_info/.debug_abbrev/.debug_str via the object
+        // crate's raw section API.
+        if let Some(sym_id) = product.object.symbol_id(b"omni_main") {
+            let sym = product.object.symbol(sym_id);
+            let addr = sym.value;
+            let size = sym.size;
+            dwarf::emit_sections(&mut product.object, "omni_main", addr, size);
+        }
+
+        Ok(product)
     }
 
     /// Order MIR blocks so that entry comes first and the then-target of each

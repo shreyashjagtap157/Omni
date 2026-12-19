@@ -1,5 +1,6 @@
 //! End-to-end tests: source → object file via the full Stage B pipeline.
 
+use object::read::{Object as ObjectRead, ObjectSection};
 use omni_compiler::codegen::Codegen;
 use omni_compiler::lir;
 use omni_compiler::mir;
@@ -103,6 +104,30 @@ fn test_e2e_continue() {
          }\n",
     );
     assert!(!bytes.is_empty());
+}
+
+#[test]
+fn test_e2e_debug_sections() {
+    // DWARF debug sections must be emitted alongside code (Stage B).
+    let bytes = compile_source("42;");
+    let object = object::read::File::parse(&*bytes).expect("object must parse");
+    let names: Vec<_> = object
+        .sections()
+        .filter_map(|s| s.name().ok())
+        .map(|n| n.as_bytes().to_vec())
+        .collect();
+    assert!(
+        names.iter().any(|n| n == b".debug_info"),
+        ".debug_info missing in object sections: {names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n == b".debug_abbrev"),
+        ".debug_abbrev missing"
+    );
+    assert!(
+        names.iter().any(|n| n == b".debug_str"),
+        ".debug_str missing"
+    );
 }
 
 #[test]
