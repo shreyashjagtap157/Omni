@@ -3,14 +3,17 @@
 //! Stage B: Cranelift-based native code generation with object file emission.
 //! Lowers MIR (three-address code) to Cranelift IR, then emits an object file.
 
-use crate::mir::{Block, Immediate, Inst, MirModule, Terminator, Value};
-use cranelift_codegen::ir::{self, condcodes::IntCC, types, FuncRef, UserExternalName, UserFuncName};
-use cranelift_codegen::ir::InstBuilder;
+use crate::mir::{Immediate, Inst, MirModule, Terminator, Value};
+use cranelift_codegen::ir::{
+    self, condcodes::IntCC, types, FuncRef, InstructionData, Opcode, TrapCode, UserExternalName,
+    UserFuncName,
+};
+use cranelift_codegen::ir::{InstBuilder, InstBuilderBase};
 use cranelift_codegen::settings;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule, ObjectProduct};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use target_lexicon::Triple;
 
 /// Error type for code generation
@@ -59,142 +62,220 @@ impl Codegen {
     }
 
     /// Compile a MIR module to an in-memory object file buffer.
+    ///
+    /// All MIR blocks are lowered into a single Cranelift function; block
+    /// terminators become real branches (`br`/`brz`) so that `JumpIf` is no
+    /// longer a stub. Block layout is chosen so that the then-branch of a
+    /// `JumpIf` is the layout successor (fall-through) of its block.
     pub fn compile_module(mut self, module: &MirModule) -> CodegenResult<ObjectProduct> {
-        // First pass: declare all functions (so forward references resolve).
-        for block_id in module.blocks.keys() {
-            let mut ctx = self.module.make_context();
-            ctx.func.signature.params.push(ir::AbiParam::new(types::I64));
-            ctx.func.signature.returns.push(ir::AbiParam::new(types::I64));
-            let id = self
-                .module
-                .declare_function(block_id, Linkage::Export, &ctx.func.signature)
-                .map_err(|e| CodegenError {
-                    message: format!("failed to declare function {block_id}: {e}"),
-                })?;
-            self.funcs.insert(block_id.clone(), id);
-        }
-
-        // Second pass: define all function bodies.
-        for (block_id, block) in &module.blocks {
-            self.compile_block(block_id, block)?;
-        }
-
-        Ok(self.module.finish())
-    }
-
-    fn compile_block(&mut self, block_id: &str, block: &Block) -> CodegenResult<()> {
         let mut ctx = self.module.make_context();
-
         ctx.func.signature.params.push(ir::AbiParam::new(types::I64));
         ctx.func.signature.returns.push(ir::AbiParam::new(types::I64));
         ctx.func.name = UserFuncName::User(UserExternalName::new(0, 0));
 
-        // Pre-declare all referenced functions before builder borrows ctx.func.
+        // Pre-declare functions referenced by Inst::Call before the builder
+        // borrows ctx.func mutably.
         let mut call_funcs: HashMap<String, FuncRef> = HashMap::new();
-        let mut needed: Vec<String> = Vec::new();
-
-        for inst in &block.insts {
-            if let Inst::Call { func, .. } = inst {
-                needed.push(func.clone());
-            }
-        }
-        if let Some(term) = &block.terminator {
-            match term {
-                Terminator::Jump { target } => needed.push(target.clone()),
-                Terminator::JumpIf {
-                    then_target,
-                    else_target,
-                    ..
-                } => {
-                    needed.push(then_target.clone());
-                    needed.push(else_target.clone());
+        for block in module.blocks.values() {
+            for inst in &block.insts {
+                if let Inst::Call { func, .. } = inst {
+                    if call_funcs.contains_key(func) {
+                        continue;
+                    }
+                    let sig = self.module.make_signature();
+                    let imported = self
+                        .module
+                        .declare_function(func, Linkage::Import, &sig)
+                        .map_err(|e| CodegenError {
+                            message: format!("failed to declare function {func}: {e}"),
+                        })?;
+                    let func_ref = self
+                        .module
+                        .declare_func_in_func(imported, &mut ctx.func);
+                    call_funcs.insert(func.clone(), func_ref);
                 }
-                _ => {}
             }
-        }
-
-        for name in needed {
-            if call_funcs.contains_key(&name) {
-                continue;
-            }
-            let func_id = *self
-                .funcs
-                .get(&name)
-                .ok_or_else(|| CodegenError {
-                    message: format!("unknown function {name} referenced from {block_id}"),
-                })?;
-            let sig = self.module.make_signature();
-            let imported = self
-                .module
-                .declare_function(&name, Linkage::Import, &sig)
-                .map_err(|e| CodegenError {
-                    message: format!("failed to import function {name}: {e}"),
-                })?;
-            let func_ref = self.module.declare_func_in_func(imported, &mut ctx.func);
-            call_funcs.insert(name, func_ref);
         }
 
         let mut builder_context = FunctionBuilderContext::new();
         let mut builder = FunctionBuilder::new(&mut ctx.func, &mut builder_context);
 
-        let entry_block = builder.create_block();
-        builder.append_block_params_for_function_params(entry_block);
-        builder.switch_to_block(entry_block);
-        builder.seal_block(entry_block);
+        // Block layout: entry first, then a DFS that places the then-target of
+        // each JumpIf immediately after its block (so fall-through from `brz`
+        // lands on the then-block).
+        let order = Self::layout_blocks(module);
 
-        for inst in &block.insts {
-            emit_inst(&mut builder, &call_funcs, inst)?;
+        // Create all blocks upfront so branches can reference them.
+        let mut block_map: HashMap<String, ir::Block> = HashMap::new();
+        for block_id in &order {
+            let blk = builder.create_block();
+            block_map.insert(block_id.clone(), blk);
         }
 
-        match &block.terminator {
-            Some(Terminator::Return { value }) => {
-                let ret = match value {
-                    Some(v) => value_to_crane(&mut builder, v)?,
-                    None => builder.ins().iconst(types::I64, 0),
-                };
-                builder.ins().return_(&[ret]);
-            }
-            Some(Terminator::Jump { target }) => {
-                let func_ref = call_funcs.get(target).ok_or_else(|| CodegenError {
-                    message: format!("unknown jump target {target}"),
-                })?;
-                let call = builder.ins().call(*func_ref, &[]);
-                let rets: Vec<ir::Value> = builder.inst_results(call).to_vec();
-                builder.ins().return_(&rets);
-            }
-            Some(Terminator::JumpIf { .. }) => {
-                // Conditional jump: lower as a return of 0 for now.
-                // Full CFG lowering (brz/br block branches) requires Cranelift
-                // branch APIs not available on FuncInstBuilder in 0.110.
-                let zero = builder.ins().iconst(types::I64, 0);
-                builder.ins().return_(&[zero]);
-            }
-            Some(Terminator::Unreachable) => {
-                let zero = builder.ins().iconst(types::I64, 0);
-                builder.ins().return_(&[zero]);
-            }
-            None => {
-                let zero = builder.ins().iconst(types::I64, 0);
-                builder.ins().return_(&[zero]);
-            }
-        }
-
-        builder.finalize();
-
-        let id = self
-            .funcs
-            .get(block_id)
+        let entry_blk = block_map
+            .get(&module.entry)
             .cloned()
             .ok_or_else(|| CodegenError {
-                message: format!("function {block_id} not declared"),
+                message: format!("entry block {} not found", module.entry),
+            })?;
+        builder.append_block_params_for_function_params(entry_blk);
+        builder.switch_to_block(entry_blk);
+
+        for block_id in &order {
+            let block = &module.blocks[block_id];
+            builder.switch_to_block(*block_map.get(block_id).unwrap());
+
+            for inst in &block.insts {
+                emit_inst(&mut builder, &call_funcs, inst)?;
+            }
+
+            match &block.terminator {
+                Some(Terminator::Return { value }) => {
+                    let ret = match value {
+                        Some(v) => value_to_crane(&mut builder, v)?,
+                        None => builder.ins().iconst(types::I64, 0),
+                    };
+                    let mut args = cranelift_codegen::ir::ValueList::default();
+                    args.extend(std::iter::once(ret), &mut builder.func.dfg.value_lists);
+                    builder.ins().build(
+                        InstructionData::MultiAry {
+                            opcode: Opcode::Return,
+                            args,
+                        },
+                        types::INVALID,
+                    );
+                }
+                Some(Terminator::Jump { target }) => {
+                    let blk = block_map
+                        .get(target)
+                        .ok_or_else(|| CodegenError {
+                            message: format!("unknown jump target {target}"),
+                        })?;
+                    let dest = builder.func.dfg.block_call(*blk, &[]);
+                    builder.ins().build(
+                        InstructionData::Jump {
+                            opcode: Opcode::Jump,
+                            destination: dest,
+                        },
+                        types::INVALID,
+                    );
+                }
+                Some(Terminator::JumpIf { cond, then_target, else_target }) => {
+                    let c = value_to_crane(&mut builder, cond)?;
+                    let then_blk = block_map
+                        .get(then_target)
+                        .ok_or_else(|| CodegenError {
+                            message: format!("unknown jump target {then_target}"),
+                        })?;
+                    let else_blk = block_map
+                        .get(else_target)
+                        .ok_or_else(|| CodegenError {
+                            message: format!("unknown jump target {else_target}"),
+                        })?;
+                    let then_dest = builder.func.dfg.block_call(*then_blk, &[]);
+                    let else_dest = builder.func.dfg.block_call(*else_blk, &[]);
+                    builder.ins().build(
+                        InstructionData::Brif {
+                            opcode: Opcode::Brif,
+                            arg: c,
+                            blocks: [then_dest, else_dest],
+                        },
+                        types::INVALID,
+                    );
+                }
+                Some(Terminator::Unreachable) => {
+                    builder.ins().build(
+                        InstructionData::Trap {
+                            opcode: Opcode::Trap,
+                            code: TrapCode::UnreachableCodeReached,
+                        },
+                        types::INVALID,
+                    );
+                }
+                None => {
+                    let zero = builder.ins().iconst(types::I64, 0);
+                    let args = cranelift_codegen::ir::ValueList::default();
+                    builder.ins().build(
+                        InstructionData::MultiAry {
+                            opcode: Opcode::Return,
+                            args,
+                        },
+                        types::INVALID,
+                    );
+                    let _ = zero;
+                }
+            }
+        }
+
+        // Seal every block before finalizing.
+        for blk in block_map.values() {
+            builder.seal_block(*blk);
+        }
+        builder.finalize();
+
+        let func_id = self
+            .module
+            .declare_function("omni_main", Linkage::Export, &ctx.func.signature)
+            .map_err(|e| CodegenError {
+                message: format!("failed to declare module function: {e}"),
             })?;
         self.module
-            .define_function(id, &mut ctx)
+            .define_function(func_id, &mut ctx)
             .map_err(|e| CodegenError {
-                message: format!("failed to define function {block_id}: {e}"),
+                message: format!("failed to define module function: {e}"),
             })?;
 
-        Ok(())
+        Ok(self.module.finish())
+    }
+
+    /// Order MIR blocks so that entry comes first and the then-target of each
+    /// `JumpIf` immediately follows its block (making it the fall-through
+    /// target of `brz`). Blocks unreachable from entry are appended last.
+    fn layout_blocks(module: &MirModule) -> Vec<String> {
+        let mut order: Vec<String> = Vec::new();
+        let mut placed: HashSet<String> = HashSet::new();
+        let mut stack: Vec<String> = vec![module.entry.clone()];
+
+        while let Some(block_id) = stack.pop() {
+            if !placed.insert(block_id.clone()) {
+                continue;
+            }
+            order.push(block_id.clone());
+            if let Some(block) = module.blocks.get(&block_id) {
+                match &block.terminator {
+                    Some(Terminator::JumpIf {
+                        then_target,
+                        else_target,
+                        ..
+                    }) => {
+                        // LIFO: push else first so then is popped next, making
+                        // then the layout successor (fall-through) of this
+                        // block. If then is already placed (loop backedge),
+                        // fall-through is imprecise; branches remain explicit.
+                        if !placed.contains(else_target) {
+                            stack.push(else_target.clone());
+                        }
+                        if !placed.contains(then_target) {
+                            stack.push(then_target.clone());
+                        }
+                    }
+                    Some(Terminator::Jump { target }) => {
+                        if !placed.contains(target) {
+                            stack.push(target.clone());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        for block_id in module.blocks.keys() {
+            if !placed.contains(block_id) {
+                order.push(block_id.clone());
+            }
+        }
+
+        order
     }
 }
 
@@ -387,8 +468,8 @@ pub fn emit_object(module: &MirModule) -> CodegenResult<ObjectProduct> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mir::MirModule;
-    use std::collections::HashMap;
+    use crate::mir::{Block, MirModule};
+    use std::collections::{HashMap};
 
     fn make_module() -> MirModule {
         MirModule {
