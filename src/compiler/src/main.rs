@@ -45,7 +45,7 @@ fn main() {
     }
 
     // Lower to MIR
-    let mut builder = omni_compiler::mir::MirBuilder::new();
+    let builder = omni_compiler::mir::MirBuilder::new();
     let mut module = builder.build(&stmts).unwrap_or_else(|e| {
         eprintln!("error: MIR lowering failed: {e}");
         process::exit(1);
@@ -73,5 +73,8 @@ fn main() {
         process::exit(1);
     });
 
-    println!("compiled {input_path} -> {output_path} ({} bytes)", bytes.len());
+    println!(
+        "compiled {input_path} -> {output_path} ({} bytes)",
+        bytes.len()
+    );
 }

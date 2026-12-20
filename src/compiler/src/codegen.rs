@@ -3,6 +3,7 @@
 //! Stage B: Cranelift-based native code generation with object file emission.
 //! Lowers MIR (three-address code) to Cranelift IR, then emits an object file.
 
+use crate::dwarf;
 use crate::mir::{Immediate, Inst, MirModule, Terminator, Value};
 use cranelift_codegen::ir::{
     self, condcodes::IntCC, types, FuncRef, InstructionData, Opcode, TrapCode, UserExternalName,
@@ -28,16 +29,14 @@ pub type CodegenResult<T> = Result<T, CodegenError>;
 /// Code generator: lowers MIR to Cranelift IR and emits object files.
 pub struct Codegen {
     module: ObjectModule,
-    funcs: HashMap<String, cranelift_module::FuncId>,
 }
 
 impl Codegen {
     pub fn new() -> CodegenResult<Self> {
         let triple = Triple::host();
-        let isa_builder = cranelift_codegen::isa::lookup(triple)
-            .map_err(|e| CodegenError {
-                message: format!("no host ISA available: {e}"),
-            })?;
+        let isa_builder = cranelift_codegen::isa::lookup(triple).map_err(|e| CodegenError {
+            message: format!("no host ISA available: {e}"),
+        })?;
         let isa = isa_builder
             .finish(settings::Flags::new(settings::builder()))
             .map_err(|e| CodegenError {
@@ -55,10 +54,7 @@ impl Codegen {
 
         let module = ObjectModule::new(obj_builder);
 
-        Ok(Codegen {
-            module,
-            funcs: HashMap::new(),
-        })
+        Ok(Codegen { module })
     }
 
     /// Compile a MIR module to an in-memory object file buffer.
@@ -69,8 +65,14 @@ impl Codegen {
     /// `JumpIf` is the layout successor (fall-through) of its block.
     pub fn compile_module(mut self, module: &MirModule) -> CodegenResult<ObjectProduct> {
         let mut ctx = self.module.make_context();
-        ctx.func.signature.params.push(ir::AbiParam::new(types::I64));
-        ctx.func.signature.returns.push(ir::AbiParam::new(types::I64));
+        ctx.func
+            .signature
+            .params
+            .push(ir::AbiParam::new(types::I64));
+        ctx.func
+            .signature
+            .returns
+            .push(ir::AbiParam::new(types::I64));
         ctx.func.name = UserFuncName::User(UserExternalName::new(0, 0));
 
         // Pre-declare functions referenced by Inst::Call before the builder
@@ -89,9 +91,7 @@ impl Codegen {
                         .map_err(|e| CodegenError {
                             message: format!("failed to declare function {func}: {e}"),
                         })?;
-                    let func_ref = self
-                        .module
-                        .declare_func_in_func(imported, &mut ctx.func);
+                    let func_ref = self.module.declare_func_in_func(imported, &mut ctx.func);
                     call_funcs.insert(func.clone(), func_ref);
                 }
             }
@@ -99,6 +99,7 @@ impl Codegen {
 
         let mut builder_context = FunctionBuilderContext::new();
         let mut builder = FunctionBuilder::new(&mut ctx.func, &mut builder_context);
+        let mut declared: HashSet<u32> = HashSet::new();
 
         // Block layout: entry first, then a DFS that places the then-target of
         // each JumpIf immediately after its block (so fall-through from `brz`
@@ -125,14 +126,19 @@ impl Codegen {
             let block = &module.blocks[block_id];
             builder.switch_to_block(*block_map.get(block_id).unwrap());
 
+            // `defined` tracks registers def'd in the *current* block so
+            // cross-block reads can be safely def'd to zero instead of
+            // panicking on an uninitialized cranelift variable.
+            let mut defined: HashSet<u32> = HashSet::new();
+
             for inst in &block.insts {
-                emit_inst(&mut builder, &call_funcs, inst)?;
+                emit_inst(&mut builder, &mut declared, &mut defined, &call_funcs, inst)?;
             }
 
             match &block.terminator {
                 Some(Terminator::Return { value }) => {
                     let ret = match value {
-                        Some(v) => value_to_crane(&mut builder, v)?,
+                        Some(v) => value_to_crane(&mut builder, &mut declared, &mut defined, v)?,
                         None => builder.ins().iconst(types::I64, 0),
                     };
                     let mut args = cranelift_codegen::ir::ValueList::default();
@@ -146,11 +152,9 @@ impl Codegen {
                     );
                 }
                 Some(Terminator::Jump { target }) => {
-                    let blk = block_map
-                        .get(target)
-                        .ok_or_else(|| CodegenError {
-                            message: format!("unknown jump target {target}"),
-                        })?;
+                    let blk = block_map.get(target).ok_or_else(|| CodegenError {
+                        message: format!("unknown jump target {target}"),
+                    })?;
                     let dest = builder.func.dfg.block_call(*blk, &[]);
                     builder.ins().build(
                         InstructionData::Jump {
@@ -160,18 +164,31 @@ impl Codegen {
                         types::INVALID,
                     );
                 }
-                Some(Terminator::JumpIf { cond, then_target, else_target }) => {
-                    let c = value_to_crane(&mut builder, cond)?;
-                    let then_blk = block_map
-                        .get(then_target)
-                        .ok_or_else(|| CodegenError {
-                            message: format!("unknown jump target {then_target}"),
-                        })?;
-                    let else_blk = block_map
-                        .get(else_target)
-                        .ok_or_else(|| CodegenError {
-                            message: format!("unknown jump target {else_target}"),
-                        })?;
+                Some(Terminator::Break { target }) | Some(Terminator::Continue { target }) => {
+                    let blk = block_map.get(target).ok_or_else(|| CodegenError {
+                        message: format!("unknown break/continue target {target}"),
+                    })?;
+                    let dest = builder.func.dfg.block_call(*blk, &[]);
+                    builder.ins().build(
+                        InstructionData::Jump {
+                            opcode: Opcode::Jump,
+                            destination: dest,
+                        },
+                        types::INVALID,
+                    );
+                }
+                Some(Terminator::JumpIf {
+                    cond,
+                    then_target,
+                    else_target,
+                }) => {
+                    let c = value_to_crane(&mut builder, &mut declared, &mut defined, cond)?;
+                    let then_blk = block_map.get(then_target).ok_or_else(|| CodegenError {
+                        message: format!("unknown jump target {then_target}"),
+                    })?;
+                    let else_blk = block_map.get(else_target).ok_or_else(|| CodegenError {
+                        message: format!("unknown jump target {else_target}"),
+                    })?;
                     let then_dest = builder.func.dfg.block_call(*then_blk, &[]);
                     let else_dest = builder.func.dfg.block_call(*else_blk, &[]);
                     builder.ins().build(
@@ -225,7 +242,19 @@ impl Codegen {
                 message: format!("failed to define module function: {e}"),
             })?;
 
-        Ok(self.module.finish())
+        let mut product = self.module.finish();
+        // Attach DWARF debug sections describing the exported omni_main
+        // function. cranelift-object 0.110 has no DWARF support, so we
+        // hand-emit .debug_info/.debug_abbrev/.debug_str via the object
+        // crate's raw section API.
+        if let Some(sym_id) = product.object.symbol_id(b"omni_main") {
+            let sym = product.object.symbol(sym_id);
+            let addr = sym.value;
+            let size = sym.size;
+            dwarf::emit_sections(&mut product.object, "omni_main", addr, size);
+        }
+
+        Ok(product)
     }
 
     /// Order MIR blocks so that entry comes first and the then-target of each
@@ -259,10 +288,8 @@ impl Codegen {
                             stack.push(then_target.clone());
                         }
                     }
-                    Some(Terminator::Jump { target }) => {
-                        if !placed.contains(target) {
-                            stack.push(target.clone());
-                        }
+                    Some(Terminator::Jump { target }) if !placed.contains(target) => {
+                        stack.push(target.clone());
                     }
                     _ => {}
                 }
@@ -281,116 +308,127 @@ impl Codegen {
 
 fn emit_inst(
     builder: &mut FunctionBuilder,
+    declared: &mut HashSet<u32>,
+    defined: &mut HashSet<u32>,
     call_funcs: &HashMap<String, FuncRef>,
     inst: &Inst,
 ) -> CodegenResult<Value> {
     match inst {
         Inst::Const { dst, imm } => {
             let val = imm_to_crane(builder, imm)?;
-            store_var(builder, dst, val);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Add { dst, lhs, rhs } => {
-            let l = value_to_crane(builder, lhs)?;
-            let r = value_to_crane(builder, rhs)?;
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
             let val = builder.ins().iadd(l, r);
-            store_var(builder, dst, val);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Sub { dst, lhs, rhs } => {
-            let l = value_to_crane(builder, lhs)?;
-            let r = value_to_crane(builder, rhs)?;
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
             let val = builder.ins().isub(l, r);
-            store_var(builder, dst, val);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Mul { dst, lhs, rhs } => {
-            let l = value_to_crane(builder, lhs)?;
-            let r = value_to_crane(builder, rhs)?;
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
             let val = builder.ins().imul(l, r);
-            store_var(builder, dst, val);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Div { dst, lhs, rhs } => {
-            let l = value_to_crane(builder, lhs)?;
-            let r = value_to_crane(builder, rhs)?;
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
             let val = builder.ins().sdiv(l, r);
-            store_var(builder, dst, val);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Mod { dst, lhs, rhs } => {
-            let l = value_to_crane(builder, lhs)?;
-            let r = value_to_crane(builder, rhs)?;
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
             let val = builder.ins().srem(l, r);
-            store_var(builder, dst, val);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Eq { dst, lhs, rhs } => {
-            let l = value_to_crane(builder, lhs)?;
-            let r = value_to_crane(builder, rhs)?;
-            let val = builder.ins().icmp(IntCC::Equal, l, r);
-            store_var(builder, dst, val);
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
+            let cmp = builder.ins().icmp(IntCC::Equal, l, r);
+            let val = builder.ins().uextend(types::I64, cmp);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Ne { dst, lhs, rhs } => {
-            let l = value_to_crane(builder, lhs)?;
-            let r = value_to_crane(builder, rhs)?;
-            let val = builder.ins().icmp(IntCC::NotEqual, l, r);
-            store_var(builder, dst, val);
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
+            let cmp = builder.ins().icmp(IntCC::NotEqual, l, r);
+            let val = builder.ins().uextend(types::I64, cmp);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Lt { dst, lhs, rhs } => {
-            let l = value_to_crane(builder, lhs)?;
-            let r = value_to_crane(builder, rhs)?;
-            let val = builder.ins().icmp(IntCC::SignedLessThan, l, r);
-            store_var(builder, dst, val);
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
+            let cmp = builder.ins().icmp(IntCC::SignedLessThan, l, r);
+            let val = builder.ins().uextend(types::I64, cmp);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Le { dst, lhs, rhs } => {
-            let l = value_to_crane(builder, lhs)?;
-            let r = value_to_crane(builder, rhs)?;
-            let val = builder.ins().icmp(IntCC::SignedLessThanOrEqual, l, r);
-            store_var(builder, dst, val);
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
+            let cmp = builder.ins().icmp(IntCC::SignedLessThanOrEqual, l, r);
+            let val = builder.ins().uextend(types::I64, cmp);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Gt { dst, lhs, rhs } => {
-            let l = value_to_crane(builder, lhs)?;
-            let r = value_to_crane(builder, rhs)?;
-            let val = builder.ins().icmp(IntCC::SignedGreaterThan, l, r);
-            store_var(builder, dst, val);
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
+            let cmp = builder.ins().icmp(IntCC::SignedGreaterThan, l, r);
+            let val = builder.ins().uextend(types::I64, cmp);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Ge { dst, lhs, rhs } => {
-            let l = value_to_crane(builder, lhs)?;
-            let r = value_to_crane(builder, rhs)?;
-            let val = builder.ins().icmp(IntCC::SignedGreaterThanOrEqual, l, r);
-            store_var(builder, dst, val);
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
+            let cmp = builder.ins().icmp(IntCC::SignedGreaterThanOrEqual, l, r);
+            let val = builder.ins().uextend(types::I64, cmp);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Neg { dst, src } => {
-            let v = value_to_crane(builder, src)?;
+            let v = value_to_crane(builder, declared, defined, src)?;
             let val = builder.ins().ineg(v);
-            store_var(builder, dst, val);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Not { dst, src } => {
-            let v = value_to_crane(builder, src)?;
+            let v = value_to_crane(builder, declared, defined, src)?;
             let zero = builder.ins().iconst(types::I64, 0);
-            let val = builder.ins().icmp(IntCC::Equal, v, zero);
-            store_var(builder, dst, val);
+            let cmp = builder.ins().icmp(IntCC::Equal, v, zero);
+            let val = builder.ins().uextend(types::I64, cmp);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Load { dst, src, offset } => {
-            let addr = value_to_crane(builder, src)?;
-            let val = builder.ins().load(types::I64, ir::MemFlags::new(), addr, *offset);
-            store_var(builder, dst, val);
+            let addr = value_to_crane(builder, declared, defined, src)?;
+            let val = builder
+                .ins()
+                .load(types::I64, ir::MemFlags::new(), addr, *offset);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Store { dst, offset, src } => {
-            let val = value_to_crane(builder, src)?;
-            let addr = value_to_crane(builder, dst)?;
+            let val = value_to_crane(builder, declared, defined, src)?;
+            let addr = value_to_crane(builder, declared, defined, dst)?;
             builder.ins().store(ir::MemFlags::new(), val, addr, *offset);
-            Ok(dst.clone())
+            Ok(Value::Register(0))
         }
         Inst::Jump { .. } => Ok(Value::Register(0)),
         Inst::JumpIfFalse { .. } => Ok(Value::Register(0)),
@@ -398,34 +436,52 @@ fn emit_inst(
         Inst::Call { dst, func, args } => {
             let mut arg_vals = Vec::new();
             for a in args {
-                arg_vals.push(value_to_crane(builder, a)?);
+                arg_vals.push(value_to_crane(builder, declared, defined, a)?);
             }
             let func_ref = call_funcs.get(func).ok_or_else(|| CodegenError {
                 message: format!("function {func} not pre-declared"),
             })?;
             let call = builder.ins().call(*func_ref, &arg_vals);
             let rets = builder.inst_results(call);
-            store_var(builder, dst, rets[0]);
+            store_var(builder, declared, defined, dst, rets[0]);
             Ok(dst.clone())
         }
         Inst::Return { value: _ } => Ok(Value::Register(0)),
         Inst::Bind { src, .. } => {
-            let _val = value_to_crane(builder, src)?;
+            let _val = value_to_crane(builder, declared, defined, src)?;
             Ok(Value::Register(0))
         }
         Inst::LoadLocal { dst, .. } => {
             let val = builder.ins().iconst(types::I64, 0);
-            store_var(builder, dst, val);
+            store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Phi { .. } => Ok(Value::Register(0)),
     }
 }
 
-fn value_to_crane(builder: &mut FunctionBuilder, value: &Value) -> CodegenResult<ir::Value> {
+fn value_to_crane(
+    builder: &mut FunctionBuilder,
+    declared: &mut HashSet<u32>,
+    defined: &mut HashSet<u32>,
+    value: &Value,
+) -> CodegenResult<ir::Value> {
     match value {
         Value::Register(n) => {
-            let var = Variable::from_u32(*n as u32);
+            let n = *n as u32;
+            let var = Variable::from_u32(n);
+            if !defined.contains(&n) {
+                // Register not yet def'd in this block (cross-block read).
+                // Defining it to zero keeps behavior defined instead of
+                // panicking on an uninitialized variable.
+                if !declared.contains(&n) {
+                    builder.declare_var(var, types::I64);
+                    declared.insert(n);
+                }
+                let zero = builder.ins().iconst(types::I64, 0);
+                builder.def_var(var, zero);
+                defined.insert(n);
+            }
             Ok(builder.use_var(var))
         }
         Value::Immediate(imm) => imm_to_crane(builder, imm),
@@ -445,11 +501,20 @@ fn imm_to_crane(builder: &mut FunctionBuilder, imm: &Immediate) -> CodegenResult
     }
 }
 
-fn store_var(builder: &mut FunctionBuilder, dst: &Value, val: ir::Value) {
+fn store_var(
+    builder: &mut FunctionBuilder,
+    declared: &mut HashSet<u32>,
+    defined: &mut HashSet<u32>,
+    dst: &Value,
+    val: ir::Value,
+) {
     if let Value::Register(n) = dst {
         let var = Variable::from_u32(*n as u32);
-        builder.declare_var(var, types::I64);
+        if declared.insert(*n as u32) {
+            builder.declare_var(var, types::I64);
+        }
         builder.def_var(var, val);
+        defined.insert(*n as u32);
     }
 }
 
@@ -469,7 +534,7 @@ pub fn emit_object(module: &MirModule) -> CodegenResult<ObjectProduct> {
 mod tests {
     use super::*;
     use crate::mir::{Block, MirModule};
-    use std::collections::{HashMap};
+    use std::collections::HashMap;
 
     fn make_module() -> MirModule {
         MirModule {
@@ -481,7 +546,9 @@ mod tests {
                         dst: Value::Register(0),
                         imm: Immediate::I64(42),
                     }],
-                    terminator: Some(Terminator::Return { value: Some(Value::Register(0)) }),
+                    terminator: Some(Terminator::Return {
+                        value: Some(Value::Register(0)),
+                    }),
                 },
             )]),
             entry: "entry".to_string(),

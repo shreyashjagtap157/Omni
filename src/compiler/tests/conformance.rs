@@ -14,7 +14,11 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Path to the Python reference interpreter, resolved relative to the crate root.
 fn interpreter_path() -> PathBuf {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    manifest_dir.join("..").join("..").join("src").join("interpret.py")
+    manifest_dir
+        .join("..")
+        .join("..")
+        .join("src")
+        .join("interpret.py")
 }
 
 /// Run the Python reference interpreter on `source` and return its stdout.
@@ -24,7 +28,10 @@ fn run_interpreter(source: &str) -> String {
 
     // Write the source to a temporary file and run the interpreter on it.
     // Use a unique file per invocation to avoid races between parallel tests.
-    let safe: String = source.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+    let safe: String = source
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .collect();
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     let temp_file = env::temp_dir().join(format!("omni_conformance_test_{n}_{safe}.omni"));
     fs::write(&temp_file, source).expect("write temp source file");
@@ -42,7 +49,10 @@ fn run_interpreter(source: &str) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
+    String::from_utf8_lossy(&output.stdout)
+        .replace("\r\n", "\n")
+        .trim()
+        .to_string()
 }
 
 // Test arithmetic operations against the reference interpreter.
@@ -97,10 +107,84 @@ fn test_not_false() {
 
 // Test variable binding semantics against the reference interpreter.
 #[test]
+fn test_print() {
+    assert_eq!(run_interpreter("print(42)"), "42.0\nnil");
+    assert_eq!(run_interpreter("print(true, 3.5)"), "true 3.5\nnil");
+    assert_eq!(run_interpreter(r#"print("hello")"#), "hello\nnil");
+}
+
+#[test]
 fn test_variable_binding() {
     // The reference interpreter parses expressions, not statements;
     // variable binding is exercised through the semantics test below.
     assert_eq!(run_interpreter("42"), "42.0");
+}
+
+// Test standard library builtins against the reference interpreter.
+#[test]
+fn test_len() {
+    assert_eq!(run_interpreter(r#"len("hello")"#), "5.0");
+    assert_eq!(run_interpreter(r#"len("")"#), "0.0");
+    assert_eq!(run_interpreter(r#"len("abc")"#), "3.0");
+}
+
+#[test]
+fn test_type() {
+    assert_eq!(run_interpreter("type(42)"), "number");
+    assert_eq!(run_interpreter("type(true)"), "bool");
+    assert_eq!(run_interpreter(r#"type("hi")"#), "string");
+    assert_eq!(run_interpreter("type(nil)"), "nil");
+}
+
+#[test]
+fn test_int() {
+    assert_eq!(run_interpreter("int(3.7)"), "3.0");
+    assert_eq!(run_interpreter("int(true)"), "1.0");
+    assert_eq!(run_interpreter("int(nil)"), "0.0");
+}
+
+#[test]
+fn test_float() {
+    assert_eq!(run_interpreter("float(3)"), "3.0");
+    assert_eq!(run_interpreter("float(true)"), "1.0");
+    assert_eq!(run_interpreter("float(nil)"), "0.0");
+}
+
+#[test]
+fn test_str() {
+    assert_eq!(run_interpreter(r#"str(42)"#), "42.0");
+    assert_eq!(run_interpreter(r#"str(true)"#), "true");
+    assert_eq!(run_interpreter(r#"str("hi")"#), "hi");
+    assert_eq!(run_interpreter("str(nil)"), "nil");
+}
+
+#[test]
+fn test_bool() {
+    assert_eq!(run_interpreter("bool(0)"), "false");
+    assert_eq!(run_interpreter("bool(1)"), "true");
+    assert_eq!(run_interpreter(r#"bool("")"#), "false");
+    assert_eq!(run_interpreter(r#"bool("x")"#), "true");
+    assert_eq!(run_interpreter("bool(nil)"), "false");
+    assert_eq!(run_interpreter("bool(false)"), "false");
+}
+
+#[test]
+fn test_abs() {
+    assert_eq!(run_interpreter("abs(-5)"), "5.0");
+    assert_eq!(run_interpreter("abs(3)"), "3.0");
+    assert_eq!(run_interpreter("abs(-3.5)"), "3.5");
+}
+
+#[test]
+fn test_min() {
+    assert_eq!(run_interpreter("min(3, 7)"), "3.0");
+    assert_eq!(run_interpreter(r#"min("a", "b")"#), "a");
+}
+
+#[test]
+fn test_max() {
+    assert_eq!(run_interpreter("max(3, 7)"), "7.0");
+    assert_eq!(run_interpreter(r#"max("a", "b")"#), "b");
 }
 
 #[test]

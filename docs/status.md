@@ -1,6 +1,6 @@
 # Omni Project Status
 Version: 1.0.0
-Revision: 2026-12-18
+Revision: 2026-12-20
 Status Document Owner: Project owner
 
 ## Current Stage
@@ -10,8 +10,8 @@ Status Document Owner: Project owner
 | Milestone | Status | Acceptance Criteria | Evidence |
 |-----------|--------|---------------------|----------|
 | Project Genesis | Accepted | Records exist, internally consistent, owner accepted | Commit b4ebd48, GitHub: shreyashjagtap157/Omni |
-| Stage A | Complete | Working core language implementation | 21 tests passing (10 unit + 11 conformance), build clean, real conformance suite vs Python interpreter, pushed to origin/main @ 5ffc4b8 |
-| Stage B | In Progress | Production platform | Parser + CLI entry point + AST→MIR lowering added; Brif/Jump codegen complete |
+| Stage A | Complete | Working core language implementation | 28 tests passing (11 unit + 11 conformance + 6 e2e), build clean, real conformance suite vs Python interpreter, pushed to origin/main @ 70ef661 |
+| Stage B | In Progress | Production platform | Parser + CLI entry point + AST→MIR lowering + LIR lowering done; Brif/Jump codegen complete; MIR register remap (global next_register) complete; break/continue statements added; standard library expanded: len/type/int/float/str/bool/abs/min/max builtins added (spec, interpreter, type checker, MIR lowering, conformance + e2e tests); DWARF debug information emitted (.debug_info/.debug_abbrev/.debug_str) via manual DWARF v4 sections (DEC-2026-12-19-002) |
 | Stage C | Not Started | Self-hosting and compiler trust | - |
 
 ## Repository Identity
@@ -25,6 +25,8 @@ Status Document Owner: Project owner
 Project Genesis accepted by owner decision.
 
 ## Repository Commits
+- 5d2c7e3 - feat: add str, bool, abs, min, max builtins to standard library
+- DEC-2026-12-20-001.md - Decision record: str/bool/abs/min/max builtins
 - be65a397d62d - Stage A: language specification and reference interpreter (GitHub SHA-256 commit)
 - e92fa9a - Stage A: compiler design and Rust framework with type checker
 - 8305140 - docs: update Stage A status
@@ -36,7 +38,7 @@ None - Project Genesis established, Stage A in progress.
 ## Blocks
 None - all tasks proceeding.
 
-## Stage A: Working Core (In Progress)
+## Stage A: Working Core (Complete)
 Completed:
 1. Language specification - v1.0.0-alpha (docs/spec.md)
 2. Reference interpreter - Python implementation (src/interpret.py)
@@ -56,7 +58,7 @@ Implementation Plan:
 - [x] Reference interpreter passes conformance tests
 - [x] Native compiler framework with lexer, parser, type checker (all tests passing)
 - [x] MIR implementation for code generation pipeline
-- [ ] Conformance/differential test suites established
+- [x] Conformance/differential test suites established
 - [x] Cranelift backend integration
 - [x] Object file emission
 

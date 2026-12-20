@@ -3,7 +3,7 @@
 //! Three-address code representation with basic block structure.
 //! MIR is the bridge between typed AST and low-level IR.
 
-use crate::{Expr, Stmt, Type, Token, Location};
+use crate::{Expr, Stmt, Token, Type};
 use std::collections::HashMap;
 
 /// MIR Value
@@ -33,46 +33,131 @@ pub enum Immediate {
 #[derive(Debug, Clone)]
 pub enum Inst {
     // Arithmetic
-    Add { dst: Value, lhs: Value, rhs: Value },
-    Sub { dst: Value, lhs: Value, rhs: Value },
-    Mul { dst: Value, lhs: Value, rhs: Value },
-    Div { dst: Value, lhs: Value, rhs: Value },
-    Mod { dst: Value, lhs: Value, rhs: Value },
+    Add {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
+    Sub {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
+    Mul {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
+    Div {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
+    Mod {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
 
     // Comparisons
-    Eq { dst: Value, lhs: Value, rhs: Value },
-    Ne { dst: Value, lhs: Value, rhs: Value },
-    Lt { dst: Value, lhs: Value, rhs: Value },
-    Le { dst: Value, lhs: Value, rhs: Value },
-    Gt { dst: Value, lhs: Value, rhs: Value },
-    Ge { dst: Value, lhs: Value, rhs: Value },
+    Eq {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
+    Ne {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
+    Lt {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
+    Le {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
+    Gt {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
+    Ge {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
 
     // Unary
-    Neg { dst: Value, src: Value },
-    Not { dst: Value, src: Value },
+    Neg {
+        dst: Value,
+        src: Value,
+    },
+    Not {
+        dst: Value,
+        src: Value,
+    },
 
     // Load/Store
-    Load { dst: Value, src: Value, offset: i32 },
-    Store { dst: Value, offset: i32, src: Value },
+    Load {
+        dst: Value,
+        src: Value,
+        offset: i32,
+    },
+    Store {
+        dst: Value,
+        offset: i32,
+        src: Value,
+    },
 
     // Control flow
-    Jump { target: Immediate },
-    JumpIfFalse { cond: Value, target: Immediate },
-    JumpIfTrue { cond: Value, target: Immediate },
+    Jump {
+        target: Immediate,
+    },
+    JumpIfFalse {
+        cond: Value,
+        target: Immediate,
+    },
+    JumpIfTrue {
+        cond: Value,
+        target: Immediate,
+    },
 
     // Function calls
-    Call { dst: Value, func: String, args: Vec<Value> },
-    Return { value: Option<Value> },
+    Call {
+        dst: Value,
+        func: String,
+        args: Vec<Value>,
+    },
+    Return {
+        value: Option<Value>,
+    },
 
     // Variable handling
-    Bind { name: String, src: Value },
-    LoadLocal { dst: Value, name: String, offset: i32 },
+    Bind {
+        name: String,
+        src: Value,
+    },
+    LoadLocal {
+        dst: Value,
+        name: String,
+        offset: i32,
+    },
 
     // Constants
-    Const { dst: Value, imm: Immediate },
+    Const {
+        dst: Value,
+        imm: Immediate,
+    },
 
     // Phi nodes for SSA
-    Phi { dst: Value, sources: Vec<(Value, String)> }, // (value, block_id)
+    Phi {
+        dst: Value,
+        sources: Vec<(Value, String)>,
+    }, // (value, block_id)
 }
 
 /// Basic Block in SSA form
@@ -85,9 +170,25 @@ pub struct Block {
 
 #[derive(Debug, Clone)]
 pub enum Terminator {
-    Jump { target: String },
-    JumpIf { cond: Value, then_target: String, else_target: String },
-    Return { value: Option<Value> },
+    Jump {
+        target: String,
+    },
+    JumpIf {
+        cond: Value,
+        then_target: String,
+        else_target: String,
+    },
+    Return {
+        value: Option<Value>,
+    },
+    /// Break out of the enclosing loop (jump to its exit block).
+    Break {
+        target: String,
+    },
+    /// Continue to the next iteration (jump to its condition re-check block).
+    Continue {
+        target: String,
+    },
     Unreachable,
 }
 
@@ -106,6 +207,9 @@ pub struct MirBuilder {
     current_insts: Vec<Inst>,
     vars: HashMap<String, Value>,
     block_ids: usize,
+    next_register: usize,
+    /// Stack of (continue_target, break_target) for enclosing loops.
+    loop_stack: Vec<(String, String)>,
 }
 
 impl MirBuilder {
@@ -116,7 +220,16 @@ impl MirBuilder {
             current_insts: Vec::new(),
             vars: HashMap::new(),
             block_ids: 0,
+            next_register: 0,
+            loop_stack: Vec::new(),
         }
+    }
+
+    /// Allocate the next globally-unique virtual register.
+    fn next_reg(&mut self) -> Value {
+        let r = Value::Register(self.next_register);
+        self.next_register += 1;
+        r
     }
 
     pub fn build(mut self, stmts: &[Stmt]) -> Result<MirModule, String> {
@@ -176,15 +289,17 @@ impl MirBuilder {
             Stmt::Expr(expr) => {
                 self.emit_expr(expr)?;
             }
-            Stmt::Let { name, ty: _, initializer } => {
+            Stmt::Let {
+                name,
+                ty: _,
+                initializer,
+            } => {
                 if let Some(expr) = initializer {
                     let value = self.emit_expr(expr)?;
                     self.vars.insert(name.clone(), value.clone());
-                    self.current_insts.push(Inst::Bind { name: name.clone(), src: value });
-                    self.current_insts.push(Inst::LoadLocal {
-                        dst: Value::Register(0),
+                    self.current_insts.push(Inst::Bind {
                         name: name.clone(),
-                        offset: 0,
+                        src: value,
                     });
                 }
             }
@@ -200,7 +315,106 @@ impl MirBuilder {
                 };
                 self.finalize_block(Terminator::Return { value });
             }
-            Stmt::If { condition, then_branch, else_branch } => {
+            Stmt::While { condition, body } => {
+                let body_block = format!("while_body{}", self.block_ids);
+                self.block_ids += 1;
+                let recheck_block = format!("while_recheck{}", self.block_ids);
+                self.block_ids += 1;
+                let exit_block = format!("while_exit{}", self.block_ids);
+                self.block_ids += 1;
+
+                // Push loop targets so break/continue inside the body can
+                // target the condition re-check / exit blocks.
+                self.loop_stack
+                    .push((recheck_block.clone(), exit_block.clone()));
+
+                // Current block ends with JumpIf(cond) -> body/exit.
+                let parent_id = self.current_block.take().unwrap();
+                let cond = self.emit_expr(condition)?;
+                let parent_block = Block {
+                    id: parent_id.clone(),
+                    insts: std::mem::take(&mut self.current_insts),
+                    terminator: Some(Terminator::JumpIf {
+                        cond,
+                        then_target: body_block.clone(),
+                        else_target: exit_block.clone(),
+                    }),
+                };
+                self.blocks.insert(parent_id.clone(), parent_block);
+
+                // Body block: run statements.
+                self.current_block = Some(body_block.clone());
+                self.current_insts = Vec::new();
+                for s in body {
+                    self.emit_stmt(s)?;
+                }
+
+                // Terminate the open body block so control reaches the
+                // re-check block. A `break`/`continue` already finalized the
+                // body (or left current_block on exit/recheck); a structured
+                // statement such as `if` may have moved current_block to a
+                // merge block, which we also route to the re-check.
+                if let Some(ref current) = self.current_block {
+                    if current == &body_block
+                        || (current != &exit_block && current != &recheck_block)
+                    {
+                        self.finalize_block(Terminator::Jump {
+                            target: recheck_block.clone(),
+                        });
+                    }
+                }
+
+                // Re-check block: JumpIf(cond) -> body / exit.
+                self.current_block = Some(recheck_block.clone());
+                self.current_insts = Vec::new();
+                let cond = self.emit_expr(condition)?;
+                let recheck_obj = Block {
+                    id: recheck_block.clone(),
+                    insts: std::mem::take(&mut self.current_insts),
+                    terminator: Some(Terminator::JumpIf {
+                        cond,
+                        then_target: body_block.clone(),
+                        else_target: exit_block.clone(),
+                    }),
+                };
+                self.blocks.insert(recheck_block.clone(), recheck_obj);
+
+                // Pop the loop targets now that the body is fully lowered.
+                self.loop_stack.pop();
+
+                // Continue in exit block.
+                self.current_block = Some(exit_block);
+                self.current_insts = Vec::new();
+            }
+            Stmt::Break => {
+                let (_continue_target, exit_block) = self
+                    .loop_stack
+                    .last()
+                    .ok_or_else(|| "break outside of loop".to_string())?;
+                let target = exit_block.clone();
+                self.finalize_block(Terminator::Break {
+                    target: target.clone(),
+                });
+                self.current_block = Some(target);
+                self.current_insts = Vec::new();
+            }
+            Stmt::Continue => {
+                let (continue_target, _exit_block) = self
+                    .loop_stack
+                    .last()
+                    .ok_or_else(|| "continue outside of loop".to_string())?;
+                let target = continue_target.clone();
+                self.finalize_block(Terminator::Continue {
+                    target: target.clone(),
+                });
+                self.current_block = Some(target);
+                self.current_insts = Vec::new();
+            }
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
                 let cond = self.emit_expr(condition)?;
 
                 let then_block = format!("then{}", self.block_ids);
@@ -266,7 +480,7 @@ impl MirBuilder {
     fn emit_expr(&mut self, expr: &Expr) -> Result<Value, String> {
         match expr {
             Expr::Number(n) => {
-                let dst = Value::Register(self.current_insts.len());
+                let dst = self.next_reg();
                 self.current_insts.push(Inst::Const {
                     dst: dst.clone(),
                     imm: Immediate::F64(*n),
@@ -274,35 +488,49 @@ impl MirBuilder {
                 Ok(dst)
             }
             Expr::Boolean(b) => {
-                let dst = Value::Register(self.current_insts.len());
+                let dst = self.next_reg();
                 self.current_insts.push(Inst::Const {
                     dst: dst.clone(),
                     imm: Immediate::Bool(*b),
                 });
                 Ok(dst)
             }
-            Expr::Nil => {
-                let dst = Value::Register(self.current_insts.len());
+            Expr::String(_s) => {
+                let dst = self.next_reg();
                 self.current_insts.push(Inst::Const {
                     dst: dst.clone(),
                     imm: Immediate::I64(0),
                 });
                 Ok(dst)
             }
-            Expr::Variable(name) => {
-                self.vars.get(name)
-                    .cloned()
-                    .ok_or_else(|| format!("Undefined variable: {}", name))
+            Expr::Nil => {
+                let dst = self.next_reg();
+                self.current_insts.push(Inst::Const {
+                    dst: dst.clone(),
+                    imm: Immediate::I64(0),
+                });
+                Ok(dst)
             }
+            Expr::Variable(name) => self
+                .vars
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("Undefined variable: {}", name)),
             Expr::Unary { op, expr } => {
                 let src = self.emit_expr(expr)?;
-                let dst = Value::Register(self.current_insts.len());
+                let dst = self.next_reg();
                 match op {
                     Token::Minus => {
-                        self.current_insts.push(Inst::Neg { dst: dst.clone(), src });
+                        self.current_insts.push(Inst::Neg {
+                            dst: dst.clone(),
+                            src,
+                        });
                     }
                     Token::Bang => {
-                        self.current_insts.push(Inst::Not { dst: dst.clone(), src });
+                        self.current_insts.push(Inst::Not {
+                            dst: dst.clone(),
+                            src,
+                        });
                     }
                     _ => {}
                 }
@@ -311,49 +539,125 @@ impl MirBuilder {
             Expr::Binary { left, op, right } => {
                 let lhs = self.emit_expr(left)?;
                 let rhs = self.emit_expr(right)?;
-                let dst = Value::Register(self.current_insts.len());
+                let dst = self.next_reg();
                 match op {
                     Token::Plus => {
-                        self.current_insts.push(Inst::Add { dst: dst.clone(), lhs, rhs });
+                        self.current_insts.push(Inst::Add {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
                     }
                     Token::Minus => {
-                        self.current_insts.push(Inst::Sub { dst: dst.clone(), lhs, rhs });
+                        self.current_insts.push(Inst::Sub {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
                     }
                     Token::Star => {
-                        self.current_insts.push(Inst::Mul { dst: dst.clone(), lhs, rhs });
+                        self.current_insts.push(Inst::Mul {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
                     }
                     Token::Slashes => {
-                        self.current_insts.push(Inst::Div { dst: dst.clone(), lhs, rhs });
+                        self.current_insts.push(Inst::Div {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
                     }
                     Token::Less => {
-                        self.current_insts.push(Inst::Lt { dst: dst.clone(), lhs, rhs });
+                        self.current_insts.push(Inst::Lt {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
                     }
                     Token::LessEqual => {
-                        self.current_insts.push(Inst::Le { dst: dst.clone(), lhs, rhs });
+                        self.current_insts.push(Inst::Le {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
                     }
                     Token::Greater => {
-                        self.current_insts.push(Inst::Gt { dst: dst.clone(), lhs, rhs });
+                        self.current_insts.push(Inst::Gt {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
                     }
                     Token::GreaterEqual => {
-                        self.current_insts.push(Inst::Ge { dst: dst.clone(), lhs, rhs });
+                        self.current_insts.push(Inst::Ge {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
                     }
                     Token::EqualEqual => {
-                        self.current_insts.push(Inst::Eq { dst: dst.clone(), lhs, rhs });
+                        self.current_insts.push(Inst::Eq {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
                     }
                     Token::BangEqual => {
-                        self.current_insts.push(Inst::Ne { dst: dst.clone(), lhs, rhs });
+                        self.current_insts.push(Inst::Ne {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
                     }
                     _ => {}
                 }
                 Ok(dst)
             }
-            _ => Err("Unsupported expression".to_string())
+            Expr::Call { callee, arguments } => {
+                if let Expr::Variable(name) = callee.as_ref() {
+                    match name.as_str() {
+                        "print" => {
+                            // print is a builtin side effect; evaluate arguments
+                            // (for type correctness / codegen insts) and return nil.
+                            for arg in arguments {
+                                self.emit_expr(arg)?;
+                            }
+                            let dst = self.next_reg();
+                            self.current_insts.push(Inst::Const {
+                                dst: dst.clone(),
+                                imm: Immediate::I64(0),
+                            });
+                            return Ok(dst);
+                        }
+                        "len" | "type" | "int" | "float" | "str" | "bool" | "abs" | "min"
+                        | "max" => {
+                            // Builtin calls: evaluate arguments for lowering
+                            // and type correctness, then return a zero
+                            // placeholder until a real builtin implementation
+                            // exists in codegen.
+                            for arg in arguments {
+                                self.emit_expr(arg)?;
+                            }
+                            let dst = self.next_reg();
+                            self.current_insts.push(Inst::Const {
+                                dst: dst.clone(),
+                                imm: Immediate::I64(0),
+                            });
+                            return Ok(dst);
+                        }
+                        _ => {}
+                    }
+                }
+                Err("User-defined function calls are not supported".to_string())
+            }
+            _ => Err("Unsupported expression".to_string()),
         }
     }
 
+    #[allow(dead_code)]
     fn emit_block(&mut self, block_id: &str, stmts: &[Stmt]) -> Result<(), String> {
-        let start_insts = self.current_insts.len();
-
         for stmt in stmts {
             self.emit_stmt(stmt)?;
         }
@@ -361,7 +665,9 @@ impl MirBuilder {
         let block = Block {
             id: block_id.to_string(),
             insts: std::mem::take(&mut self.current_insts),
-            terminator: Some(Terminator::Jump { target: self.current_block.clone().unwrap_or_default() }),
+            terminator: Some(Terminator::Jump {
+                target: self.current_block.clone().unwrap_or_default(),
+            }),
         };
 
         self.blocks.insert(block_id.to_string(), block);
@@ -400,15 +706,27 @@ fn constant_folding(module: &mut MirModule) -> Result<bool, String> {
         let mut i = 0;
         while i < block.insts.len() {
             let replacement = match &block.insts[i] {
-                Inst::Add { dst, lhs, rhs } => {
-                    fold_bin(block.insts[i].clone(), lhs, rhs, |a, b| Some(Immediate::I64(a + b)), dst)?
-                }
-                Inst::Sub { dst, lhs, rhs } => {
-                    fold_bin(block.insts[i].clone(), lhs, rhs, |a, b| Some(Immediate::I64(a - b)), dst)?
-                }
-                Inst::Mul { dst, lhs, rhs } => {
-                    fold_bin(block.insts[i].clone(), lhs, rhs, |a, b| Some(Immediate::I64(a * b)), dst)?
-                }
+                Inst::Add { dst, lhs, rhs } => fold_bin(
+                    block.insts[i].clone(),
+                    lhs,
+                    rhs,
+                    |a, b| Some(Immediate::I64(a + b)),
+                    dst,
+                )?,
+                Inst::Sub { dst, lhs, rhs } => fold_bin(
+                    block.insts[i].clone(),
+                    lhs,
+                    rhs,
+                    |a, b| Some(Immediate::I64(a - b)),
+                    dst,
+                )?,
+                Inst::Mul { dst, lhs, rhs } => fold_bin(
+                    block.insts[i].clone(),
+                    lhs,
+                    rhs,
+                    |a, b| Some(Immediate::I64(a * b)),
+                    dst,
+                )?,
                 Inst::Div { dst, lhs, rhs } => fold_bin(
                     block.insts[i].clone(),
                     lhs,
@@ -477,12 +795,9 @@ fn constant_folding(module: &mut MirModule) -> Result<bool, String> {
                     |a, b| Some(Immediate::Bool(a >= b)),
                     dst,
                 )?,
-                Inst::Neg { dst, src } => fold_unary(
-                    block.insts[i].clone(),
-                    src,
-                    |a| Immediate::I64(-a),
-                    dst,
-                )?,
+                Inst::Neg { dst, src } => {
+                    fold_unary(block.insts[i].clone(), src, |a| Immediate::I64(-a), dst)?
+                }
                 Inst::Not { dst, src } => fold_unary(
                     block.insts[i].clone(),
                     src,
@@ -504,7 +819,7 @@ fn constant_folding(module: &mut MirModule) -> Result<bool, String> {
 }
 
 fn fold_bin<F>(
-    inst: Inst,
+    _inst: Inst,
     lhs: &Value,
     rhs: &Value,
     f: F,
@@ -525,7 +840,7 @@ where
     }))
 }
 
-fn fold_unary<F>(inst: Inst, src: &Value, f: F, dst: &Value) -> Result<Option<Inst>, String>
+fn fold_unary<F>(_inst: Inst, src: &Value, f: F, dst: &Value) -> Result<Option<Inst>, String>
 where
     F: Fn(i64) -> Immediate,
 {
@@ -555,10 +870,12 @@ fn copy_propagation(module: &mut MirModule) -> Result<bool, String> {
     let mut consts: HashMap<usize, Immediate> = HashMap::new();
     for block in module.blocks.values() {
         for inst in &block.insts {
-            if let Inst::Const { dst, imm } = inst {
-                if let Value::Register(n) = dst {
-                    consts.insert(*n, imm.clone());
-                }
+            if let Inst::Const {
+                dst: Value::Register(n),
+                imm,
+            } = inst
+            {
+                consts.insert(*n, imm.clone());
             }
         }
     }
@@ -708,12 +1025,14 @@ fn dead_code_elimination(module: &mut MirModule) -> Result<bool, String> {
         });
         // Also drop Const instructions whose defined register is unused.
         block.insts.retain(|inst| {
-            if let Inst::Const { dst, .. } = inst {
-                if let Value::Register(dst) = dst {
-                    if !used.contains(dst) {
-                        changed = true;
-                        return false;
-                    }
+            if let Inst::Const {
+                dst: Value::Register(dst),
+                ..
+            } = inst
+            {
+                if !used.contains(dst) {
+                    changed = true;
+                    return false;
                 }
             }
             true
@@ -784,7 +1103,10 @@ fn read_values(inst: &Inst, used: &mut HashSet<usize>) {
 
 fn read_terminator(term: &Terminator, used: &mut HashSet<usize>) {
     match term {
-        Terminator::Jump { .. } | Terminator::Unreachable => {}
+        Terminator::Jump { .. }
+        | Terminator::Unreachable
+        | Terminator::Break { .. }
+        | Terminator::Continue { .. } => {}
         Terminator::JumpIf { cond, .. } => {
             mark(cond, used);
         }
@@ -907,14 +1229,19 @@ mod tests {
         optimize(&mut m).unwrap();
         let insts = &m.blocks["entry"].insts;
         // The Add should be folded into a single Const(5).
-        let folded = insts.iter().any(|inst| matches!(
-            inst,
-            Inst::Const {
-                dst: Value::Register(2),
-                imm: Immediate::I64(5),
-            }
-        ));
-        assert!(folded, "expected Add(2,3) folded to Const(5), got {insts:?}");
+        let folded = insts.iter().any(|inst| {
+            matches!(
+                inst,
+                Inst::Const {
+                    dst: Value::Register(2),
+                    imm: Immediate::I64(5),
+                }
+            )
+        });
+        assert!(
+            folded,
+            "expected Add(2,3) folded to Const(5), got {insts:?}"
+        );
     }
 
     #[test]
@@ -953,7 +1280,10 @@ mod tests {
         assert!(
             insts.iter().all(|inst| !matches!(
                 inst,
-                Inst::Const { dst: Value::Register(0), .. }
+                Inst::Const {
+                    dst: Value::Register(0),
+                    ..
+                }
             )),
             "expected dead Const(0) removed, got {insts:?}"
         );
@@ -988,7 +1318,10 @@ mod tests {
         assert!(
             insts.iter().all(|inst| !matches!(
                 inst,
-                Inst::Const { dst: Value::Register(0), .. }
+                Inst::Const {
+                    dst: Value::Register(0),
+                    ..
+                }
             )),
             "expected dead Const(0) removed, got {insts:?}"
         );

@@ -85,6 +85,7 @@ class TokenKind(Enum):
     LOOP = auto()
     BREAK = auto()
     CONTINUE = auto()
+    NIL = auto()
     ARROW = auto()  # =>
     FAT_ARROW = auto()  # =>
     QUESTION = auto()  # ?
@@ -139,6 +140,7 @@ class Lexer:
         "loop": TokenKind.LOOP,
         "break": TokenKind.BREAK,
         "continue": TokenKind.CONTINUE,
+        "nil": TokenKind.NIL,
     }
 
     def __init__(self, source: str):
@@ -404,6 +406,12 @@ class Block(Expr):
     value: Optional[Expr] = None
 
 
+@dataclass
+class Call(Expr):
+    callee: Expr
+    arguments: List[Expr]
+
+
 class Parser:
     """Parses tokens into an Abstract Syntax Tree."""
 
@@ -457,16 +465,23 @@ class Parser:
             right = self.unary()
             return Unary(operator, right)
 
-        return self.call() or self.primary()
+        return self.call_or_primary()
 
-    def call(self) -> Optional[Expr]:
+    def finish_call(self, callee: Expr) -> Expr:
+        arguments: List[Expr] = []
+        if not self.check((TokenKind.RIGHT_PAREN,)):
+            while True:
+                arguments.append(self.expression())
+                if not self.match(TokenKind.COMMA):
+                    break
+        self.consume(TokenKind.RIGHT_PAREN, "Expect ')' after arguments.")
+        return Call(callee, arguments)
+
+    def call_or_primary(self) -> Expr:
+        expr = self.primary()
         if self.match(TokenKind.LEFT_PAREN):
-            return self.finish_call()
-
-    def finish_call(self) -> Expr:
-        # Simple call without arguments for now
-        self.consume(TokenKind.RIGHT_PAREN, "Expect ')' after expression.")
-        return Literal(None)  # Placeholder
+            return self.finish_call(expr)
+        return expr
 
     def primary(self) -> Expr:
         if self.match(TokenKind.NUMBER):
@@ -481,6 +496,10 @@ class Parser:
             return Literal(self.previous().literal)
         elif self.match(TokenKind.IDENTIFIER):
             return Variable(self.previous())
+        elif self.match(TokenKind.TYPE):
+            return Variable(self.previous())
+        elif self.match(TokenKind.NIL):
+            return Literal(None)
 
         return Literal(None)
 
@@ -510,7 +529,7 @@ class Parser:
         return self.tokens[self.current - 1]
 
     def consume(self, kind: TokenKind, message: str) -> Token:
-        if self.check(kind):
+        if self.check((kind,)):
             return self.advance()
         raise Exception(f"Line {self.peek().line}: {message}")
 
@@ -623,10 +642,144 @@ class Interpreter:
             self.environment.assign(expr.name, value)
             return value
 
+        elif isinstance(expr, Call):
+            return self._call(expr)
+
         return NilValue()
 
+    def _call(self, call: Call) -> Value:
+        name = call.callee
+        if isinstance(name, Variable):
+            name = name.name.lexeme
+
+        if name == "print":
+            args = [self.evaluate(a) for a in call.arguments]
+            parts = [self._stringify(v) for v in args]
+            print(" ".join(parts))
+            return NilValue()
+
+        if name == "len":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 1:
+                raise Exception(f"len expects exactly 1 argument, got {len(args)}")
+            value = args[0]
+            if not isinstance(value, StringValue):
+                raise Exception(f"len expects a string, got {type(value).__name__}")
+            return NumberValue(float(len(value.value)))
+
+        if name == "type":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 1:
+                raise Exception(f"type expects exactly 1 argument, got {len(args)}")
+            value = args[0]
+            if isinstance(value, NumberValue):
+                return StringValue("number")
+            if isinstance(value, BoolValue):
+                return StringValue("bool")
+            if isinstance(value, StringValue):
+                return StringValue("string")
+            if isinstance(value, NilValue):
+                return StringValue("nil")
+            return StringValue("nil")
+
+        if name == "int":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 1:
+                raise Exception(f"int expects exactly 1 argument, got {len(args)}")
+            value = args[0]
+            if isinstance(value, NumberValue):
+                return NumberValue(float(int(value.value)))
+            if isinstance(value, BoolValue):
+                return NumberValue(1.0 if value.value else 0.0)
+            if isinstance(value, StringValue):
+                return NumberValue(float(int(float(value.value))))
+            if isinstance(value, NilValue):
+                return NumberValue(0.0)
+            return NumberValue(0.0)
+
+        if name == "float":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 1:
+                raise Exception(f"float expects exactly 1 argument, got {len(args)}")
+            value = args[0]
+            if isinstance(value, NumberValue):
+                return NumberValue(float(value.value))
+            if isinstance(value, BoolValue):
+                return NumberValue(1.0 if value.value else 0.0)
+            if isinstance(value, StringValue):
+                return NumberValue(float(value.value))
+            if isinstance(value, NilValue):
+                return NumberValue(0.0)
+            return NumberValue(0.0)
+
+        if name == "str":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 1:
+                raise Exception(f"str expects exactly 1 argument, got {len(args)}")
+            return StringValue(self._stringify(args[0]))
+
+        if name == "bool":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 1:
+                raise Exception(f"bool expects exactly 1 argument, got {len(args)}")
+            value = args[0]
+            if isinstance(value, NumberValue):
+                return BoolValue(value.value != 0.0)
+            if isinstance(value, BoolValue):
+                return BoolValue(value.value)
+            if isinstance(value, StringValue):
+                return BoolValue(len(value.value) > 0)
+            if isinstance(value, NilValue):
+                return BoolValue(False)
+            return BoolValue(False)
+
+        if name == "abs":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 1:
+                raise Exception(f"abs expects exactly 1 argument, got {len(args)}")
+            value = args[0]
+            if not isinstance(value, NumberValue):
+                raise Exception(f"abs expects a number, got {type(value).__name__}")
+            return NumberValue(abs(value.value))
+
+        if name == "min":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 2:
+                raise Exception(f"min expects exactly 2 arguments, got {len(args)}")
+            left, right = args[0], args[1]
+            if isinstance(left, NumberValue) and isinstance(right, NumberValue):
+                return NumberValue(left.value if left.value < right.value else right.value)
+            if isinstance(left, StringValue) and isinstance(right, StringValue):
+                return left if left.value < right.value else right
+            raise Exception(f"min requires two numbers or two strings")
+
+        if name == "max":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 2:
+                raise Exception(f"max expects exactly 2 arguments, got {len(args)}")
+            left, right = args[0], args[1]
+            if isinstance(left, NumberValue) and isinstance(right, NumberValue):
+                return NumberValue(left.value if left.value > right.value else right.value)
+            if isinstance(left, StringValue) and isinstance(right, StringValue):
+                return left if left.value > right.value else right
+            raise Exception(f"max requires two numbers or two strings")
+
+        raise Exception(f"Undefined function '{name}'")
+
+    @staticmethod
+    def _stringify(value: Value) -> str:
+        if isinstance(value, NumberValue):
+            return str(value.value)
+        if isinstance(value, BoolValue):
+            return "true" if value.value else "false"
+        if isinstance(value, StringValue):
+            return value.value
+        if isinstance(value, NilValue):
+            return "nil"
+        return str(value)
+
     def _literal_to_value(self, value: Any) -> Value:
-        if value is None or value == '':
+        if value is None:
             return NilValue()
         elif isinstance(value, bool):
             return BoolValue(value)
