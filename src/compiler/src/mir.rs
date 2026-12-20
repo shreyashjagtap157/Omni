@@ -5,9 +5,10 @@
 
 use crate::{Expr, Stmt, Token, Type};
 use std::collections::HashMap;
+use std::hash::Hash;
 
 /// MIR Value
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Eq, Hash, PartialEq)]
 pub enum Value {
     /// Immediate value
     Immediate(Immediate),
@@ -18,7 +19,7 @@ pub enum Value {
 }
 
 /// Immediate values that can be embedded in instructions
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Immediate {
     I64(i64),
     I32(i32),
@@ -27,6 +28,22 @@ pub enum Immediate {
     Bool(bool),
     Label(String),
     Offset(i32),
+}
+
+impl Eq for Immediate {}
+
+impl Hash for Immediate {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            Immediate::I64(n) => n.hash(state),
+            Immediate::I32(n) => n.hash(state),
+            Immediate::F64(n) => n.to_bits().hash(state),
+            Immediate::F32(n) => n.to_bits().hash(state),
+            Immediate::Bool(b) => b.hash(state),
+            Immediate::Label(s) => s.hash(state),
+            Immediate::Offset(o) => o.hash(state),
+        }
+    }
 }
 
 /// MIR Instruction
@@ -692,6 +709,7 @@ pub fn optimize(module: &mut MirModule) -> Result<(), String> {
         changed = false;
         changed |= constant_folding(module)?;
         changed |= copy_propagation(module)?;
+        changed |= common_subexpression_elimination(module)?;
         changed |= dead_code_elimination(module)?;
     }
     Ok(())
@@ -992,6 +1010,197 @@ where
         if let Some(imm) = lookup(*n) {
             *value = Value::Immediate(imm);
             *changed = true;
+        }
+    }
+}
+
+/// Eliminate common subexpressions: when the same pure operation is computed
+/// twice with identical operands in the same block, all subsequent uses of
+/// the second result register are replaced by the first result register, and
+/// the now-dead second instruction is removed.
+fn common_subexpression_elimination(module: &mut MirModule) -> Result<bool, String> {
+    let mut changed = false;
+
+    for block in module.blocks.values_mut() {
+        // Map from instruction signature to the register that first produced it.
+        let mut seen: HashMap<(String, Vec<Value>), usize> = HashMap::new();
+        let mut i = 0;
+        while i < block.insts.len() {
+            let key = match &block.insts[i] {
+                Inst::Add { lhs, rhs, .. } => ("add".to_string(), vec![lhs.clone(), rhs.clone()]),
+                Inst::Sub { lhs, rhs, .. } => ("sub".to_string(), vec![lhs.clone(), rhs.clone()]),
+                Inst::Mul { lhs, rhs, .. } => ("mul".to_string(), vec![lhs.clone(), rhs.clone()]),
+                Inst::Div { lhs, rhs, .. } => ("div".to_string(), vec![lhs.clone(), rhs.clone()]),
+                Inst::Mod { lhs, rhs, .. } => ("mod".to_string(), vec![lhs.clone(), rhs.clone()]),
+                Inst::Eq { lhs, rhs, .. } => ("eq".to_string(), vec![lhs.clone(), rhs.clone()]),
+                Inst::Ne { lhs, rhs, .. } => ("ne".to_string(), vec![lhs.clone(), rhs.clone()]),
+                Inst::Lt { lhs, rhs, .. } => ("lt".to_string(), vec![lhs.clone(), rhs.clone()]),
+                Inst::Le { lhs, rhs, .. } => ("le".to_string(), vec![lhs.clone(), rhs.clone()]),
+                Inst::Gt { lhs, rhs, .. } => ("gt".to_string(), vec![lhs.clone(), rhs.clone()]),
+                Inst::Ge { lhs, rhs, .. } => ("ge".to_string(), vec![lhs.clone(), rhs.clone()]),
+                Inst::Load { src, offset, .. } => (
+                    "load".to_string(),
+                    vec![src.clone(), Value::Immediate(Immediate::Offset(*offset))],
+                ),
+                Inst::Neg { src, .. } => ("neg".to_string(), vec![src.clone()]),
+                Inst::Not { src, .. } => ("not".to_string(), vec![src.clone()]),
+                _ => {
+                    i += 1;
+                    continue;
+                }
+            };
+
+            if let Some(prev_reg) = seen.get(&key) {
+                // Found a duplicate: replace all subsequent uses of this
+                // instruction's dst register with the earlier one, then remove
+                // this instruction (its result is now dead).
+                if let Some(Value::Register(dst)) = dst_of(&block.insts[i]) {
+                    replace_register_uses_in_block(
+                        block,
+                        Value::Register(dst),
+                        Value::Register(*prev_reg),
+                    );
+                    // The instruction at slot i now defines the same value as
+                    // prev_reg but its dst register is dead after replacement;
+                    // remove it so DCE won't need to.
+                    block.insts.remove(i);
+                    changed = true;
+                    continue; // don't increment i; next inst shifts into this slot
+                }
+            } else if let Some(Value::Register(dst_n)) = dst_of(&block.insts[i]) {
+                seen.insert(key, dst_n);
+            }
+            i += 1;
+        }
+    }
+
+    Ok(changed)
+}
+
+/// Replace every read of register `from` with register `to` in all
+/// instructions and the terminator of `block`. Does not modify the
+/// defining instruction's own dst field.
+fn replace_register_uses_in_block(block: &mut Block, from: Value, to: Value) {
+    if let Value::Register(from_n) = from {
+        if let Value::Register(to_n) = to {
+            for inst in &mut block.insts {
+                replace_register_in_inst(inst, from_n, to_n);
+            }
+            if let Some(term) = &mut block.terminator {
+                replace_register_in_terminator(term, from_n, to_n);
+            }
+        }
+    }
+}
+
+fn replace_register_in_inst(inst: &mut Inst, from: usize, to: usize) {
+    match inst {
+        Inst::Add { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
+        Inst::Sub { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
+        Inst::Mul { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
+        Inst::Div { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
+        Inst::Mod { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
+        Inst::Eq { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
+        Inst::Ne { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
+        Inst::Lt { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
+        Inst::Le { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
+        Inst::Gt { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
+        Inst::Ge { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
+        Inst::Neg { src, .. } => {
+            replace_register_value(src, from, to);
+        }
+        Inst::Not { src, .. } => {
+            replace_register_value(src, from, to);
+        }
+        Inst::Load { src, .. } => {
+            replace_register_value(src, from, to);
+        }
+        Inst::Store { src, dst, .. } => {
+            replace_register_value(src, from, to);
+            replace_register_value(dst, from, to);
+        }
+        Inst::Call { args, dst, .. } => {
+            for a in args {
+                replace_register_value(a, from, to);
+            }
+            replace_register_value(dst, from, to);
+        }
+        Inst::JumpIfFalse { cond, .. } | Inst::JumpIfTrue { cond, .. } => {
+            replace_register_value(cond, from, to);
+        }
+        Inst::Bind { src, .. } => {
+            replace_register_value(src, from, to);
+        }
+        Inst::LoadLocal { .. } => {}
+        Inst::Const { .. } => {}
+        Inst::Jump { .. } => {}
+        Inst::Return { value } => {
+            if let Some(v) = value {
+                replace_register_value(v, from, to);
+            }
+        }
+        Inst::Phi { sources, .. } => {
+            for (v, _) in sources {
+                replace_register_value(v, from, to);
+            }
+        }
+    }
+}
+
+fn replace_register_in_terminator(term: &mut Terminator, from: usize, to: usize) {
+    match term {
+        Terminator::JumpIf { cond, .. } => {
+            replace_register_value(cond, from, to);
+        }
+        Terminator::Return { value } => {
+            if let Some(v) = value {
+                replace_register_value(v, from, to);
+            }
+        }
+        Terminator::Jump { .. }
+        | Terminator::Unreachable
+        | Terminator::Break { .. }
+        | Terminator::Continue { .. } => {}
+    }
+}
+
+fn replace_register_value(value: &mut Value, from: usize, to: usize) {
+    if let Value::Register(n) = value {
+        if *n == from {
+            *n = to;
         }
     }
 }
@@ -1324,6 +1533,56 @@ mod tests {
                 }
             )),
             "expected dead Const(0) removed, got {insts:?}"
+        );
+    }
+
+    #[test]
+    fn test_common_subexpression_elimination() {
+        // Use Loads (not folded by constant folding) so CSE sees duplicates.
+        let mut m = module(vec![(
+            "entry",
+            vec![
+                Inst::Const {
+                    dst: Value::Register(0),
+                    imm: Immediate::I64(100),
+                },
+                Inst::Load {
+                    dst: Value::Register(1),
+                    src: Value::Register(0),
+                    offset: 0,
+                },
+                Inst::Load {
+                    dst: Value::Register(2),
+                    src: Value::Register(0),
+                    offset: 0,
+                },
+            ],
+            Terminator::Return {
+                value: Some(Value::Register(2)),
+            },
+        )]);
+        optimize(&mut m).unwrap();
+        let block = &m.blocks["entry"];
+        // Second Load should be gone from insts.
+        assert!(
+            block.insts.iter().all(|inst| !matches!(
+                inst,
+                Inst::Load {
+                    dst: Value::Register(2),
+                    ..
+                }
+            )),
+            "expected duplicate Load removed, got {block:?}"
+        );
+        // Return terminator should use register 1 now.
+        assert!(
+            matches!(
+                block.terminator,
+                Some(Terminator::Return {
+                    value: Some(Value::Register(1)),
+                })
+            ),
+            "expected return to use register 1, got {block:?}"
         );
     }
 }
