@@ -9,14 +9,33 @@ use std::process;
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: omni-compile <input.omni> [output.o]");
+        eprintln!("Usage: omni-compile <input.omni> [output.o] [--profile]");
         process::exit(1);
     }
 
-    let input_path = &args[1];
-    let output_path = args.get(2).map(|s| s.as_str()).unwrap_or("omni.o");
+    let mut profile = false;
+    let mut input_path = None;
+    let mut output_path = None;
 
-    let source = fs::read_to_string(input_path).unwrap_or_else(|e| {
+    for arg in &args[1..] {
+        match arg.as_str() {
+            "--profile" => profile = true,
+            a if !a.starts_with('-') && input_path.is_none() => input_path = Some(a.to_string()),
+            a if !a.starts_with('-') && output_path.is_none() => output_path = Some(a.to_string()),
+            _ => {
+                eprintln!("error: unknown argument: {arg}");
+                process::exit(1);
+            }
+        }
+    }
+
+    let input_path = input_path.unwrap_or_else(|| {
+        eprintln!("error: missing input file");
+        process::exit(1);
+    });
+    let output_path = output_path.unwrap_or_else(|| "omni.o".to_string());
+
+    let source = fs::read_to_string(&input_path).unwrap_or_else(|e| {
         eprintln!("error: cannot read {input_path}: {e}");
         process::exit(1);
     });
@@ -54,6 +73,11 @@ fn main() {
     // Optimize
     omni_compiler::mir::optimize(&mut module).unwrap();
 
+    // Instrument MIR for profiling when --profile is set.
+    if profile {
+        omni_compiler::profiling::instrument(&mut module);
+    }
+
     // Codegen -> object file
     let cg = omni_compiler::codegen::Codegen::new().unwrap_or_else(|e| {
         eprintln!("error: codegen init failed: {:?}", e);
@@ -68,7 +92,7 @@ fn main() {
         eprintln!("error: object emission failed: {e}");
         process::exit(1);
     });
-    fs::write(output_path, &bytes).unwrap_or_else(|e| {
+    fs::write(&output_path, &bytes).unwrap_or_else(|e| {
         eprintln!("error: cannot write {output_path}: {e}");
         process::exit(1);
     });

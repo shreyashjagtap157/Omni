@@ -8,6 +8,7 @@ pub mod dwarf;
 pub mod lir;
 pub mod mir;
 pub mod parser;
+pub mod profiling;
 
 /// Language tokens
 #[derive(Debug, Clone, PartialEq)]
