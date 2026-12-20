@@ -712,6 +712,58 @@ class Interpreter:
                 return NumberValue(0.0)
             return NumberValue(0.0)
 
+        if name == "str":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 1:
+                raise Exception(f"str expects exactly 1 argument, got {len(args)}")
+            return StringValue(self._stringify(args[0]))
+
+        if name == "bool":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 1:
+                raise Exception(f"bool expects exactly 1 argument, got {len(args)}")
+            value = args[0]
+            if isinstance(value, NumberValue):
+                return BoolValue(value.value != 0.0)
+            if isinstance(value, BoolValue):
+                return BoolValue(value.value)
+            if isinstance(value, StringValue):
+                return BoolValue(len(value.value) > 0)
+            if isinstance(value, NilValue):
+                return BoolValue(False)
+            return BoolValue(False)
+
+        if name == "abs":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 1:
+                raise Exception(f"abs expects exactly 1 argument, got {len(args)}")
+            value = args[0]
+            if not isinstance(value, NumberValue):
+                raise Exception(f"abs expects a number, got {type(value).__name__}")
+            return NumberValue(abs(value.value))
+
+        if name == "min":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 2:
+                raise Exception(f"min expects exactly 2 arguments, got {len(args)}")
+            left, right = args[0], args[1]
+            if isinstance(left, NumberValue) and isinstance(right, NumberValue):
+                return NumberValue(left.value if left.value < right.value else right.value)
+            if isinstance(left, StringValue) and isinstance(right, StringValue):
+                return left if left.value < right.value else right
+            raise Exception(f"min requires two numbers or two strings")
+
+        if name == "max":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 2:
+                raise Exception(f"max expects exactly 2 arguments, got {len(args)}")
+            left, right = args[0], args[1]
+            if isinstance(left, NumberValue) and isinstance(right, NumberValue):
+                return NumberValue(left.value if left.value > right.value else right.value)
+            if isinstance(left, StringValue) and isinstance(right, StringValue):
+                return left if left.value > right.value else right
+            raise Exception(f"max requires two numbers or two strings")
+
         raise Exception(f"Undefined function '{name}'")
 
     @staticmethod

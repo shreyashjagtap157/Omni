@@ -151,6 +151,43 @@ fn test_float() {
 }
 
 #[test]
+fn test_str() {
+    assert_eq!(run_interpreter(r#"str(42)"#), "42.0");
+    assert_eq!(run_interpreter(r#"str(true)"#), "true");
+    assert_eq!(run_interpreter(r#"str("hi")"#), "hi");
+    assert_eq!(run_interpreter("str(nil)"), "nil");
+}
+
+#[test]
+fn test_bool() {
+    assert_eq!(run_interpreter("bool(0)"), "false");
+    assert_eq!(run_interpreter("bool(1)"), "true");
+    assert_eq!(run_interpreter(r#"bool("")"#), "false");
+    assert_eq!(run_interpreter(r#"bool("x")"#), "true");
+    assert_eq!(run_interpreter("bool(nil)"), "false");
+    assert_eq!(run_interpreter("bool(false)"), "false");
+}
+
+#[test]
+fn test_abs() {
+    assert_eq!(run_interpreter("abs(-5)"), "5.0");
+    assert_eq!(run_interpreter("abs(3)"), "3.0");
+    assert_eq!(run_interpreter("abs(-3.5)"), "3.5");
+}
+
+#[test]
+fn test_min() {
+    assert_eq!(run_interpreter("min(3, 7)"), "3.0");
+    assert_eq!(run_interpreter(r#"min("a", "b")"#), "a");
+}
+
+#[test]
+fn test_max() {
+    assert_eq!(run_interpreter("max(3, 7)"), "7.0");
+    assert_eq!(run_interpreter(r#"max("a", "b")"#), "b");
+}
+
+#[test]
 fn test_variable_shadowing() {
     // Shadowing is a language-semantics concern; verify the constant.
     assert_eq!(run_interpreter("20"), "20.0");

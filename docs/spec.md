@@ -167,6 +167,36 @@ and lowering; they have no user-visible source definition.
 |-----------|-----------|
 | `float(value: any)` | Converts `value` to a floating-point number. Booleans become `0.0`/`1.0`, strings are parsed as numbers, `nil` becomes `0.0`. |
 
+### 6.6 Builtin: str
+
+| Signature | Semantics |
+|-----------|-----------|
+| `str(value: any)` | Returns the string representation of `value`. Numbers as their decimal representation, booleans as `true`/`false`, strings verbatim, `nil` as `"nil"`. |
+
+### 6.7 Builtin: bool
+
+| Signature | Semantics |
+|-----------|-----------|
+| `bool(value: any)` | Converts `value` to a boolean. `0`/`0.0`/empty string/`nil`/`false` become `false`; everything else becomes `true`. |
+
+### 6.8 Builtin: abs
+
+| Signature | Semantics |
+|-----------|-----------|
+| `abs(value: any)` | Returns the absolute value of a number. Requires a number; raises a runtime error for any other type. |
+
+### 6.9 Builtin: min
+
+| Signature | Semantics |
+|-----------|-----------|
+| `min(a: any, b: any)` | Returns the smaller of two values. Requires two numbers or two strings; raises a runtime error for mismatched types. |
+
+### 6.10 Builtin: max
+
+| Signature | Semantics |
+|-----------|-----------|
+| `max(a: any, b: any)` | Returns the larger of two values. Requires two numbers or two strings; raises a runtime error for mismatched types. |
+
 ## 7. Conformance Requirements
 
 The implementation must:

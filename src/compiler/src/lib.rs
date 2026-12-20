@@ -809,6 +809,30 @@ impl TypeChecker {
                             }
                             return Type::F64;
                         }
+                        "str" => {
+                            for arg in arguments {
+                                self.check_expr(arg);
+                            }
+                            return Type::String;
+                        }
+                        "bool" => {
+                            for arg in arguments {
+                                self.check_expr(arg);
+                            }
+                            return Type::Bool;
+                        }
+                        "abs" => {
+                            for arg in arguments {
+                                self.check_expr(arg);
+                            }
+                            return Type::F64;
+                        }
+                        "min" | "max" => {
+                            for arg in arguments {
+                                self.check_expr(arg);
+                            }
+                            return Type::F64;
+                        }
                         _ => {}
                     }
                 }

@@ -631,11 +631,12 @@ impl MirBuilder {
                             });
                             return Ok(dst);
                         }
-                        "len" | "type" | "int" | "float" => {
-                            // Builtin calls (len/type/int/float): evaluate
-                            // arguments for lowering and type correctness, then
-                            // return a nil/zero placeholder until a real
-                            // builtin implementation exists in codegen.
+                        "len" | "type" | "int" | "float" | "str" | "bool" | "abs" | "min"
+                        | "max" => {
+                            // Builtin calls: evaluate arguments for lowering
+                            // and type correctness, then return a zero
+                            // placeholder until a real builtin implementation
+                            // exists in codegen.
                             for arg in arguments {
                                 self.emit_expr(arg)?;
                             }

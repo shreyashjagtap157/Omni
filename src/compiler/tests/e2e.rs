@@ -153,3 +153,33 @@ fn test_e2e_float() {
     let bytes = compile_source("float(3);");
     assert!(!bytes.is_empty());
 }
+
+#[test]
+fn test_e2e_str() {
+    let bytes = compile_source(r#"str(42);"#);
+    assert!(!bytes.is_empty());
+}
+
+#[test]
+fn test_e2e_bool() {
+    let bytes = compile_source("bool(0);");
+    assert!(!bytes.is_empty());
+}
+
+#[test]
+fn test_e2e_abs() {
+    let bytes = compile_source("abs(-5);");
+    assert!(!bytes.is_empty());
+}
+
+#[test]
+fn test_e2e_min() {
+    let bytes = compile_source("min(3, 7);");
+    assert!(!bytes.is_empty());
+}
+
+#[test]
+fn test_e2e_max() {
+    let bytes = compile_source("max(3, 7);");
+    assert!(!bytes.is_empty());
+}
