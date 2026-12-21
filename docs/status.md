@@ -45,7 +45,7 @@ Stage B work complete to date:
 ## Known Defects
 - `len`/`type`/`str`: runtime stubs return 0 (deferred; need string representation + type-tag calling convention).
 - `print(string)`: prints f64 bit pattern `0` for string literals (deferred; need type tags + string table).
-- `print(nil)`: deferred — the Rust compiler lexes `nil` as an identifier, not a Nil literal (known defect: nil literal support).
+- `print(nil)`: implemented — `nil` lexed as a Nil literal, lowered to `Immediate::Nil` → `TAG_NIL`, printed via NaN-boxed type tags (differential test added).
 - `omni_float` on non-literal non-f64 args (int/bool): identity, incorrect without type tags (deferred).
 - MIR optimizations (constant folding, copy propagation, CSE, DCE) run but LIR lowering drops several comparison/mod ops (Le/Gt/Ge/Mod lower to no-op) — matches codegen which handles them directly.
 

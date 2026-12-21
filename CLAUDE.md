@@ -256,21 +256,15 @@ cargo clippy --all-targets -- -D warnings
 
 ## 10. Current in-flight work
 
-### `src/compiler/src/codegen.rs` — JumpIf → Brif branch lowering (BROKEN BUILD)
+### `src/compiler/src/codegen.rs` — JumpIf → Brif branch lowering (COMPLETE)
 
-`compile_module` was refactored to lower all MIR blocks into a single Cranelift function using `InstructionData::Brif`. Build fails on three calls unavailable on cranelift-frontend 0.110 `FunctionBuilder`/`FuncInstBuilder`:
-
-- `builder.br(*blk, &[])` — no `br` method (line ~143)
-- `builder.brz(c, *else_blk, &[])` — no `brz` method (line ~160)
-- `builder.ins().unreachable()` — no `unreachable` on `FuncInstBuilder` (line ~163)
-
-Fix approach: construct `InstructionData::Brif { opcode, arg, blocks: [BlockCall; 2] }` and insert via the inst-builder path (`builder.build(data, ir::INVALID)` or the `InsertBuilder` from `builder.ins()`), then `builder.seal_block()` + `builder.finalize()`. `block_map` and `layout_blocks()` already create blocks upfront and order then-target as fall-through successor.
+`compile_module` lowers all MIR blocks into a single Cranelift function using `InstructionData::Brif`. The three cranelift-frontend 0.110 API mismatches (`builder.br`, `builder.brz`, `builder.ins().unreachable()`) were fixed by constructing `InstructionData::{Jump,Brif,Trap}` via `builder.ins().build(...)`, then `builder.seal_block()` + `builder.finalize()`. NaN-boxed type tags (bool/nil) and nil literal support are implemented.
 
 ### Status
-- Build: failing (3 errors above) + pre-existing dead_code warnings only.
-- Tests: 19 passed before refactor (8 unit + 11 conformance); not re-run since break.
+- Build: clean (no errors, pre-existing dead_code warnings only).
+- Tests: 68 passing (22 unit + 28 conformance + 17 e2e); fmt clean; clippy clean.
 - `docs/status.md`: Stage A Complete, Stage B In Progress.
-- Nothing committed or pushed since the refactor began.
+- `print(nil)` implemented (DEC-2026-12-21-003); committed and pushed to origin/main @ 5d1c5ee.
 
 ---
 
