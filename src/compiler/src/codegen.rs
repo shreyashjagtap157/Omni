@@ -6,8 +6,9 @@
 use crate::dwarf;
 use crate::mir::{Immediate, Inst, MirModule, Terminator, Value};
 use cranelift_codegen::ir::{
-    self, condcodes::IntCC, types, FuncRef, InstructionData, Opcode, TrapCode, UserExternalName,
-    UserFuncName,
+    self,
+    condcodes::{FloatCC, IntCC},
+    types, FuncRef, InstructionData, Opcode, TrapCode, UserExternalName, UserFuncName,
 };
 use cranelift_codegen::ir::{InstBuilder, InstBuilderBase};
 use cranelift_codegen::settings;
@@ -65,10 +66,7 @@ impl Codegen {
     /// `JumpIf` is the layout successor (fall-through) of its block.
     pub fn compile_module(mut self, module: &MirModule) -> CodegenResult<ObjectProduct> {
         let mut ctx = self.module.make_context();
-        ctx.func
-            .signature
-            .params
-            .push(ir::AbiParam::new(types::I64));
+        // `main` takes no arguments and returns i64 (Omni convention).
         ctx.func
             .signature
             .returns
@@ -76,15 +74,21 @@ impl Codegen {
         ctx.func.name = UserFuncName::User(UserExternalName::new(0, 0));
 
         // Pre-declare functions referenced by Inst::Call before the builder
-        // borrows ctx.func mutably.
+        // borrows ctx.func mutably. Builtin runtime functions use signatures
+        // matching the Omni calling convention: all arguments are passed as
+        // i64 and the result is returned as i64.
         let mut call_funcs: HashMap<String, FuncRef> = HashMap::new();
         for block in module.blocks.values() {
             for inst in &block.insts {
-                if let Inst::Call { func, .. } = inst {
+                if let Inst::Call { func, args, dst: _ } = inst {
                     if call_funcs.contains_key(func) {
                         continue;
                     }
-                    let sig = self.module.make_signature();
+                    let mut sig = self.module.make_signature();
+                    for _ in 0..args.len() {
+                        sig.params.push(ir::AbiParam::new(types::I64));
+                    }
+                    sig.returns.push(ir::AbiParam::new(types::I64));
                     let imported = self
                         .module
                         .declare_function(func, Linkage::Import, &sig)
@@ -322,28 +326,28 @@ fn emit_inst(
         Inst::Add { dst, lhs, rhs } => {
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
-            let val = builder.ins().iadd(l, r);
+            let val = f64_binop(builder, l, r, |b, l, r| b.ins().fadd(l, r));
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Sub { dst, lhs, rhs } => {
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
-            let val = builder.ins().isub(l, r);
+            let val = f64_binop(builder, l, r, |b, l, r| b.ins().fsub(l, r));
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Mul { dst, lhs, rhs } => {
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
-            let val = builder.ins().imul(l, r);
+            let val = f64_binop(builder, l, r, |b, l, r| b.ins().fmul(l, r));
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
         Inst::Div { dst, lhs, rhs } => {
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
-            let val = builder.ins().sdiv(l, r);
+            let val = f64_binop(builder, l, r, |b, l, r| b.ins().fdiv(l, r));
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
@@ -357,7 +361,12 @@ fn emit_inst(
         Inst::Eq { dst, lhs, rhs } => {
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
-            let cmp = builder.ins().icmp(IntCC::Equal, l, r);
+            let f64_eq = |b: &mut FunctionBuilder, l: ir::Value, r: ir::Value| {
+                let lf = b.ins().bitcast(types::F64, ir::MemFlags::new(), l);
+                let rf = b.ins().bitcast(types::F64, ir::MemFlags::new(), r);
+                b.ins().fcmp(FloatCC::Equal, lf, rf)
+            };
+            let cmp = f64_eq(builder, l, r);
             let val = builder.ins().uextend(types::I64, cmp);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
@@ -365,7 +374,12 @@ fn emit_inst(
         Inst::Ne { dst, lhs, rhs } => {
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
-            let cmp = builder.ins().icmp(IntCC::NotEqual, l, r);
+            let f64_ne = |b: &mut FunctionBuilder, l: ir::Value, r: ir::Value| {
+                let lf = b.ins().bitcast(types::F64, ir::MemFlags::new(), l);
+                let rf = b.ins().bitcast(types::F64, ir::MemFlags::new(), r);
+                b.ins().fcmp(FloatCC::NotEqual, lf, rf)
+            };
+            let cmp = f64_ne(builder, l, r);
             let val = builder.ins().uextend(types::I64, cmp);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
@@ -373,7 +387,12 @@ fn emit_inst(
         Inst::Lt { dst, lhs, rhs } => {
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
-            let cmp = builder.ins().icmp(IntCC::SignedLessThan, l, r);
+            let f64_lt = |b: &mut FunctionBuilder, l: ir::Value, r: ir::Value| {
+                let lf = b.ins().bitcast(types::F64, ir::MemFlags::new(), l);
+                let rf = b.ins().bitcast(types::F64, ir::MemFlags::new(), r);
+                b.ins().fcmp(FloatCC::LessThan, lf, rf)
+            };
+            let cmp = f64_lt(builder, l, r);
             let val = builder.ins().uextend(types::I64, cmp);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
@@ -381,7 +400,12 @@ fn emit_inst(
         Inst::Le { dst, lhs, rhs } => {
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
-            let cmp = builder.ins().icmp(IntCC::SignedLessThanOrEqual, l, r);
+            let f64_le = |b: &mut FunctionBuilder, l: ir::Value, r: ir::Value| {
+                let lf = b.ins().bitcast(types::F64, ir::MemFlags::new(), l);
+                let rf = b.ins().bitcast(types::F64, ir::MemFlags::new(), r);
+                b.ins().fcmp(FloatCC::LessThanOrEqual, lf, rf)
+            };
+            let cmp = f64_le(builder, l, r);
             let val = builder.ins().uextend(types::I64, cmp);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
@@ -389,7 +413,12 @@ fn emit_inst(
         Inst::Gt { dst, lhs, rhs } => {
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
-            let cmp = builder.ins().icmp(IntCC::SignedGreaterThan, l, r);
+            let f64_gt = |b: &mut FunctionBuilder, l: ir::Value, r: ir::Value| {
+                let lf = b.ins().bitcast(types::F64, ir::MemFlags::new(), l);
+                let rf = b.ins().bitcast(types::F64, ir::MemFlags::new(), r);
+                b.ins().fcmp(FloatCC::GreaterThan, lf, rf)
+            };
+            let cmp = f64_gt(builder, l, r);
             let val = builder.ins().uextend(types::I64, cmp);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
@@ -397,7 +426,12 @@ fn emit_inst(
         Inst::Ge { dst, lhs, rhs } => {
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
-            let cmp = builder.ins().icmp(IntCC::SignedGreaterThanOrEqual, l, r);
+            let f64_ge = |b: &mut FunctionBuilder, l: ir::Value, r: ir::Value| {
+                let lf = b.ins().bitcast(types::F64, ir::MemFlags::new(), l);
+                let rf = b.ins().bitcast(types::F64, ir::MemFlags::new(), r);
+                b.ins().fcmp(FloatCC::GreaterThanOrEqual, lf, rf)
+            };
+            let cmp = f64_ge(builder, l, r);
             let val = builder.ins().uextend(types::I64, cmp);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
@@ -493,8 +527,8 @@ fn imm_to_crane(builder: &mut FunctionBuilder, imm: &Immediate) -> CodegenResult
     match imm {
         Immediate::I64(n) => Ok(builder.ins().iconst(types::I64, *n)),
         Immediate::I32(n) => Ok(builder.ins().iconst(types::I64, *n as i64)),
-        Immediate::F64(_n) => Ok(builder.ins().iconst(types::I64, 0)),
-        Immediate::F32(_n) => Ok(builder.ins().iconst(types::I64, 0)),
+        Immediate::F64(n) => Ok(builder.ins().iconst(types::I64, n.to_bits() as i64)),
+        Immediate::F32(n) => Ok(builder.ins().iconst(types::I64, n.to_bits() as i64)),
         Immediate::Bool(b) => Ok(builder.ins().iconst(types::I64, if *b { 1 } else { 0 })),
         Immediate::Label(_) => Ok(builder.ins().iconst(types::I64, 0)),
         Immediate::Offset(o) => Ok(builder.ins().iconst(types::I64, *o as i64)),
@@ -516,6 +550,20 @@ fn store_var(
         builder.def_var(var, val);
         defined.insert(*n as u32);
     }
+}
+
+/// Binary f64 operation on values that hold f64 bit patterns in i64 registers.
+/// Bitcasts each operand to f64, runs `op`, then bitcasts the result back to i64
+/// so the Omni calling convention (all i64) is preserved.
+fn f64_binop<F>(builder: &mut FunctionBuilder, l: ir::Value, r: ir::Value, op: F) -> ir::Value
+where
+    F: Fn(&mut FunctionBuilder, ir::Value, ir::Value) -> ir::Value,
+{
+    let flags = ir::MemFlags::new();
+    let l_f = builder.ins().bitcast(types::F64, flags, l);
+    let r_f = builder.ins().bitcast(types::F64, flags, r);
+    let res_f = op(builder, l_f, r_f);
+    builder.ins().bitcast(types::I64, flags, res_f)
 }
 
 impl Default for Codegen {

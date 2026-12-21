@@ -646,37 +646,34 @@ impl MirBuilder {
             }
             Expr::Call { callee, arguments } => {
                 if let Expr::Variable(name) = callee.as_ref() {
-                    match name.as_str() {
-                        "print" => {
-                            // print is a builtin side effect; evaluate arguments
-                            // (for type correctness / codegen insts) and return nil.
-                            for arg in arguments {
-                                self.emit_expr(arg)?;
-                            }
-                            let dst = self.next_reg();
-                            self.current_insts.push(Inst::Const {
-                                dst: dst.clone(),
-                                imm: Immediate::I64(0),
-                            });
-                            return Ok(dst);
+                    let builtin_func = match name.as_str() {
+                        "print" => Some("omni_print"),
+                        "len" => Some("omni_len"),
+                        "type" => Some("omni_type"),
+                        "int" => Some("omni_int"),
+                        "float" => Some("omni_float"),
+                        "str" => Some("omni_str"),
+                        "bool" => Some("omni_bool"),
+                        "abs" => Some("omni_abs"),
+                        "min" => Some("omni_min"),
+                        "max" => Some("omni_max"),
+                        _ => None,
+                    };
+                    if let Some(func) = builtin_func {
+                        // Emit argument expressions and collect their result
+                        // values so the call passes real operands to the
+                        // runtime function instead of a placeholder.
+                        let mut arg_vals = Vec::new();
+                        for arg in arguments {
+                            arg_vals.push(self.emit_expr(arg)?);
                         }
-                        "len" | "type" | "int" | "float" | "str" | "bool" | "abs" | "min"
-                        | "max" => {
-                            // Builtin calls: evaluate arguments for lowering
-                            // and type correctness, then return a zero
-                            // placeholder until a real builtin implementation
-                            // exists in codegen.
-                            for arg in arguments {
-                                self.emit_expr(arg)?;
-                            }
-                            let dst = self.next_reg();
-                            self.current_insts.push(Inst::Const {
-                                dst: dst.clone(),
-                                imm: Immediate::I64(0),
-                            });
-                            return Ok(dst);
-                        }
-                        _ => {}
+                        let dst = self.next_reg();
+                        self.current_insts.push(Inst::Call {
+                            dst: dst.clone(),
+                            func: func.to_string(),
+                            args: arg_vals,
+                        });
+                        return Ok(dst);
                     }
                 }
                 Err("User-defined function calls are not supported".to_string())

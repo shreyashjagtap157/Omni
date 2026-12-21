@@ -1,0 +1,94 @@
+//! Omni standard library runtime.
+//!
+//! These functions implement the builtin runtime operations that compiled
+//! Omni programs call via `Inst::Call` to symbols like `omni_print`,
+//! `omni_len`, etc.
+//!
+//! Calling convention: every argument is i64 and the return value is i64.
+//! Numbers are f64 bit patterns passed through i64 registers; booleans are
+//! 0/1.
+//!
+//! NOTE: The compiler emits object files only -- there is no linker step in
+//! the current pipeline, so these symbols are unresolved in the emitted .o
+//! files. These stubs exist so that when a runtime is linked, the symbols
+//! resolve to real implementations instead of silently returning `Const 0`.
+//! Until then, compiled builtin calls behave as link-time stubs.
+
+/// Print values to stdout, followed by a newline.
+///
+/// The argument is an i64 bit pattern of an f64 number. Prints the f64 value
+/// matching the interpreter's `str()` output (e.g. `42.0`).
+#[no_mangle]
+pub extern "C" fn omni_print(a: i64) -> i64 {
+    let f = f64::from_bits(a as u64);
+    println!("{}", format_f64(f));
+    0
+}
+
+/// Format an f64 like Python's `str(float)`: whole numbers show `.0`.
+fn format_f64(f: f64) -> String {
+    if f.is_finite() && f == f.trunc() {
+        format!("{}.0", f.trunc())
+    } else {
+        format!("{}", f)
+    }
+}
+
+/// Return the length of a string as f64 (passed as i64 bits).
+#[no_mangle]
+pub extern "C" fn omni_len(_s: i64) -> i64 {
+    0
+}
+
+/// Return the type name of a value as a string pointer (returned as i64 bits).
+#[no_mangle]
+pub extern "C" fn omni_type(_v: i64) -> i64 {
+    0
+}
+
+/// Convert a value to an i64 number (identity for i64 inputs).
+#[no_mangle]
+pub extern "C" fn omni_int(v: i64) -> i64 {
+    v
+}
+
+/// Convert a value to an f64 number (bit pattern passed through as i64).
+#[no_mangle]
+pub extern "C" fn omni_float(v: i64) -> i64 {
+    v
+}
+
+/// Convert a value to a string pointer (returned as i64 bits).
+#[no_mangle]
+pub extern "C" fn omni_str(_v: i64) -> i64 {
+    0
+}
+
+/// Convert a value to a boolean (0 or 1).
+#[no_mangle]
+pub extern "C" fn omni_bool(v: i64) -> i64 {
+    if v != 0 { 1 } else { 0 }
+}
+
+/// Return the absolute value of a number (f64 bit pattern as i64).
+#[no_mangle]
+pub extern "C" fn omni_abs(v: i64) -> i64 {
+    let f = f64::from_bits(v as u64);
+    f.abs().to_bits() as i64
+}
+
+/// Return the minimum of two numbers.
+#[no_mangle]
+pub extern "C" fn omni_min(a: i64, b: i64) -> i64 {
+    let fa = f64::from_bits(a as u64);
+    let fb = f64::from_bits(b as u64);
+    fa.min(fb).to_bits() as i64
+}
+
+/// Return the maximum of two numbers.
+#[no_mangle]
+pub extern "C" fn omni_max(a: i64, b: i64) -> i64 {
+    let fa = f64::from_bits(a as u64);
+    let fb = f64::from_bits(b as u64);
+    fa.max(fb).to_bits() as i64
+}

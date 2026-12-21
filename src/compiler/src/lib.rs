@@ -138,11 +138,13 @@ impl Lexer {
     }
 
     fn location(&self) -> Location {
+        // Use saturating_sub so a trailing newline (which resets column to 0)
+        // doesn't underflow when computing the EOF token's column.
         Location {
             start: self.start,
             end: self.current,
             line: self.line,
-            column: self.column - (self.current - self.start),
+            column: self.column.saturating_sub(self.current - self.start),
         }
     }
 
