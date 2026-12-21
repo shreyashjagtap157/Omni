@@ -438,7 +438,10 @@ fn emit_inst(
         }
         Inst::Neg { dst, src } => {
             let v = value_to_crane(builder, declared, defined, src)?;
-            let val = builder.ins().ineg(v);
+            let flags = ir::MemFlags::new();
+            let v_f = builder.ins().bitcast(types::F64, flags, v);
+            let neg_f = builder.ins().fneg(v_f);
+            let val = builder.ins().bitcast(types::I64, flags, neg_f);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
