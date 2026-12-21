@@ -134,7 +134,8 @@ fn build_debug_info(
     die.push(0);
 
     let mut info = Vec::new();
-    let body_start = info.len() as u32; // placeholder, filled below
+    // unit_length (4 bytes) excludes itself; body starts at offset 4.
+    let body_start = 4u32;
     write_u32_le(&mut info, 0); // unit_length (filled at end)
     write_u16_le(&mut info, DWARF_VERSION);
     write_u32_le(&mut info, abbrev_offset);
@@ -142,7 +143,7 @@ fn build_debug_info(
     info.extend_from_slice(&die);
 
     let body_len = (info.len() as u32) - body_start;
-    info[body_start as usize..body_start as usize + 4].copy_from_slice(&body_len.to_le_bytes());
+    info[0..4].copy_from_slice(&body_len.to_le_bytes());
     info
 }
 

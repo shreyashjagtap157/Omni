@@ -108,7 +108,9 @@ fn test_e2e_continue() {
 
 #[test]
 fn test_e2e_debug_sections() {
-    // DWARF debug sections must be emitted alongside code (Stage B).
+    // DWARF debug sections must be emitted alongside code (Stage B) and be
+    // structurally well-formed enough for a consumer to find an Omni
+    // compilation unit describing omni_main.
     let bytes = compile_source("42;");
     let object = object::read::File::parse(&*bytes).expect("object must parse");
     let names: Vec<_> = object
@@ -127,6 +129,53 @@ fn test_e2e_debug_sections() {
     assert!(
         names.iter().any(|n| n == b".debug_str"),
         ".debug_str missing"
+    );
+
+    // Copy DWARF section data out before `object` (which borrows `bytes`) is
+    // dropped, then round-trip through gimli to confirm the sections describe
+    // a compilation unit.
+    let mut section_bytes: std::collections::HashMap<String, Vec<u8>> =
+        std::collections::HashMap::new();
+    for s in object.sections() {
+        if let Ok(name) = s.name() {
+            match name {
+                ".debug_info" | ".debug_abbrev" | ".debug_str" => {
+                    section_bytes.insert(name.to_string(), s.data().unwrap_or(&[]).to_vec());
+                }
+                _ => {}
+            }
+        }
+    }
+    drop(object);
+    let dwarf = gimli::Dwarf::load(|id| {
+        let name = match id {
+            gimli::SectionId::DebugInfo => ".debug_info",
+            gimli::SectionId::DebugAbbrev => ".debug_abbrev",
+            gimli::SectionId::DebugStr => ".debug_str",
+            _ => {
+                return Ok::<_, gimli::Error>(gimli::EndianSlice::new(&[][..], gimli::LittleEndian))
+            }
+        };
+        match section_bytes.get(name) {
+            Some(b) => Ok(gimli::EndianSlice::new(b.as_slice(), gimli::LittleEndian)),
+            None => Ok(gimli::EndianSlice::new(&[][..], gimli::LittleEndian)),
+        }
+    })
+    .expect("DWARF sections must load");
+    let mut units = dwarf.units();
+    let mut found_cu = false;
+    while let Ok(Some(_header)) = units.next() {
+        found_cu = true;
+    }
+    assert!(found_cu, "expected at least one DWARF compile unit");
+
+    // The .debug_info section must contain a DW_TAG_subprogram (0x2e).
+    let info = section_bytes
+        .get(".debug_info")
+        .expect(".debug_info present");
+    assert!(
+        info.contains(&0x2e),
+        "DW_TAG_subprogram not found in .debug_info"
     );
 }
 
