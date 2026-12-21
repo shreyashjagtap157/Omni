@@ -97,6 +97,46 @@ pub extern "C" fn omni_bool(v: i64) -> i64 {
     if v != 0 { 1 } else { 0 }
 }
 
+/// Profiling runtime: per-basic-block execution counter.
+///
+/// `__omni_profile_block(block_hash)` is called at the entry of every
+/// instrumented basic block (compiled with `--profile`). It increments a
+/// per-block counter backed by a static hash map. `omni_profile_dump` prints
+/// all counts to stdout and is intended to be called from a wrapper at program
+/// exit. Zero overhead when `--profile` is not used (the call is never
+/// emitted).
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+static PROFILE_COUNTS: OnceLock<Mutex<HashMap<u64, u64>>> = OnceLock::new();
+
+fn profile_lock() -> MutexGuard<'static, HashMap<u64, u64>> {
+    PROFILE_COUNTS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .expect("profile counter lock poisoned")
+}
+
+/// Increment the execution counter for `block_hash`.
+#[no_mangle]
+pub extern "C" fn __omni_profile_block(block_hash: i64) -> i64 {
+    let mut counts = profile_lock();
+    *counts.entry(block_hash as u64).or_insert(0) += 1;
+    0
+}
+
+/// Print all block execution counts as `hash: count` lines, one per block.
+#[no_mangle]
+pub extern "C" fn omni_profile_dump() -> i64 {
+    let counts = profile_lock();
+    let mut keys: Vec<u64> = counts.keys().copied().collect();
+    keys.sort_unstable();
+    for k in keys {
+        println!("{k}: {}", counts[&k]);
+    }
+    0
+}
+
 /// Return the absolute value of a number (f64 bit pattern as i64).
 #[no_mangle]
 pub extern "C" fn omni_abs(v: i64) -> i64 {

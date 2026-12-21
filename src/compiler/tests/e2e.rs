@@ -1,6 +1,6 @@
 //! End-to-end tests: source → object file via the full Stage B pipeline.
 
-use object::read::{Object as ObjectRead, ObjectSection};
+use object::read::{Object as ObjectRead, ObjectSection, ObjectSymbol};
 use omni_compiler::codegen::Codegen;
 use omni_compiler::lir;
 use omni_compiler::mir;
@@ -8,6 +8,12 @@ use omni_compiler::parser::Parser;
 use omni_compiler::{Lexer, TypeChecker};
 
 fn compile_source(source: &str) -> Vec<u8> {
+    compile_source_with_opts(source, false)
+}
+
+/// Compile `source`, optionally running the MIR profiling instrumentation pass
+/// first so the emitted object imports `__omni_profile_block`.
+fn compile_source_with_opts(source: &str, profile: bool) -> Vec<u8> {
     // Lex
     let mut lexer = Lexer::new(source.to_string());
     let tokens = lexer.lex();
@@ -29,6 +35,11 @@ fn compile_source(source: &str) -> Vec<u8> {
 
     // Optimize
     mir::optimize(&mut module).expect("optimize failed");
+
+    // Instrument for profiling when requested.
+    if profile {
+        omni_compiler::profiling::instrument(&mut module);
+    }
 
     // Lower to LIR
     let _lir = lir::lower(&module).expect("LIR lowering failed");
@@ -207,6 +218,30 @@ fn test_e2e_float() {
 fn test_e2e_str() {
     let bytes = compile_source(r#"str(42);"#);
     assert!(!bytes.is_empty());
+}
+
+#[test]
+fn test_e2e_profile_imports_counter() {
+    // With --profile, the emitted object must import `__omni_profile_block`.
+    let bytes = compile_source_with_opts("1 + 2;", true);
+    let object = object::read::File::parse(&*bytes).expect("object must parse");
+    let imports: Vec<_> = object.symbols().filter_map(|s| s.name().ok()).collect();
+    assert!(
+        imports.contains(&"__omni_profile_block"),
+        "`--profile` object must import __omni_profile_block, imports: {imports:?}"
+    );
+}
+
+#[test]
+fn test_e2e_profile_not_imported_without_flag() {
+    // Without --profile, `__omni_profile_block` must not appear.
+    let bytes = compile_source("1 + 2;");
+    let object = object::read::File::parse(&*bytes).expect("object must parse");
+    let imports: Vec<_> = object.symbols().filter_map(|s| s.name().ok()).collect();
+    assert!(
+        !imports.contains(&"__omni_profile_block"),
+        "non-profile object must not import __omni_profile_block, imports: {imports:?}"
+    );
 }
 
 #[test]
