@@ -163,7 +163,7 @@ Evidence: 19 tests passing (8 unit + 11 conformance), build clean, pushed to `or
 - [ ] Optimized code generation (MIR optimizations: constant folding, copy propagation, dead code elimination to fixpoint)
 - [x] Debug information (DWARF) — emitted and end-to-end verified via gimli round-trip
 - [x] Profiling support — `--profile` flag + MIR instrumentation + runtime consumer wired
-- [ ] Package manager integration
+- [x] Package manager integration — wired into end-to-end builds (`--pkg` resolves deps, compiles to `.omni/target/debug/<name>.o`, links all objects)
 - [x] Complete `JumpIf` → `Brif` branch lowering in `codegen.rs`
 
 ### Stage C — Self-hosting and Compiler Trust (not started)

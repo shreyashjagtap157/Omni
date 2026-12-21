@@ -57,7 +57,7 @@ None - all tasks proceeding.
 - [x] Optimized code generation (MIR optimizations to fixpoint: constant folding, copy propagation, CSE, DCE)
 - [x] Debug information (DWARF) — emitted and end-to-end verified via gimli round-trip (compile unit + DW_TAG_subprogram for omni_main)
 - [x] Profiling support — `--profile` CLI flag + MIR instrumentation pass + runtime consumer (`__omni_profile_block`, `omni_profile_dump`) wired
-- [ ] Package manager integration — Phase 2 + Phase 3 foundation done, not yet wired into end-to-end builds
+- [x] Package manager integration — Phase 2 + Phase 3 foundation wired into end-to-end builds: `omni-compile --pkg` resolves deps transitively, compiles each to `.omni/target/debug/<name>.o`, and links all objects with the main object and runtime (DEC-2026-12-20-003).
 - [x] Complete `JumpIf` → `Brif` branch lowering in `codegen.rs`
 
 ## Stage C: Self-hosting and Compiler Trust (Not Started)

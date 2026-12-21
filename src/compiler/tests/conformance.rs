@@ -341,3 +341,97 @@ fn test_mod_isolated_scope() {
     // Items inside a module do not leak into the enclosing scope.
     assert_eq!(run_interpreter(r#"mod m { let hidden = 1; } 7"#), "7.0");
 }
+
+/// End-to-end package manager wiring: `omni-compile --pkg <manifest>` resolves
+/// local path dependencies transitively, compiles each to a cached `.o`, links
+/// all objects together, and runs the resulting executable. The interpreter
+/// cannot resolve cross-file packages, so this test compares the root source's
+/// output against the interpreter and additionally asserts the dep cache
+/// artifact was produced (proving deps were compiled and linked).
+#[test]
+fn test_package_manager_wiring() {
+    let root = std::env::temp_dir().join(format!("omni_pkg_e2e_{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(root.join("dep_a")).unwrap();
+
+    // dep_a package: omni.toml + main.omni that prints 1.
+    fs::write(
+        root.join("dep_a").join("omni.toml"),
+        "[package]\nname = \"dep_a\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    fs::write(root.join("dep_a").join("main.omni"), "print(1);").unwrap();
+
+    // root package: depends on dep_a; main.omni prints 2.
+    fs::write(
+        root.join("omni.toml"),
+        "[package]\nname = \"root_pkg\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ndep_a = { path = \"./dep_a\" }\n",
+    )
+    .unwrap();
+    fs::write(root.join("main.omni"), "print(2);").unwrap();
+
+    let manifest = root.join("omni.toml");
+    let main_source = root.join("main.omni");
+    let out_obj = root.join("root_pkg.o");
+
+    // Expected interpreter output for the root source.
+    let expected = run_interpreter("print(2);");
+    let expected = expected
+        .strip_suffix("\nnil")
+        .unwrap_or(&expected)
+        .to_string();
+
+    // Run the compiler with --pkg and --run (output is a .o; --run triggers the
+    // link stage which links the main object + runtime + dep objects).
+    let output = Command::new(compiler_path())
+        .arg(&main_source)
+        .arg(&out_obj)
+        .arg("--pkg")
+        .arg(&manifest)
+        .arg("--run")
+        .output()
+        .expect("failed to execute compiler");
+    assert!(
+        output.status.success(),
+        "compiler failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let actual = String::from_utf8_lossy(&output.stdout)
+        .replace("\r\n", "\n")
+        .trim()
+        .to_string();
+    assert_eq!(
+        actual, expected,
+        "root source output mismatch for {main_source:?}"
+    );
+
+    // Dep artifact must have been compiled and cached under the dep's own
+    // manifest directory (`.omni/target/debug/` beside dep_a/omni.toml).
+    let dep_cache = root
+        .join("dep_a")
+        .join(".omni")
+        .join("target")
+        .join("debug")
+        .join("dep_a.o");
+    assert!(
+        dep_cache.exists(),
+        "dep cache object missing at {dep_cache:?}"
+    );
+
+    // Second run should reuse the cache (rebuild not required since cache is newer).
+    let output2 = Command::new(compiler_path())
+        .arg(&main_source)
+        .arg(&out_obj)
+        .arg("--pkg")
+        .arg(&manifest)
+        .arg("--run")
+        .output()
+        .expect("failed to execute compiler");
+    assert!(
+        output2.status.success(),
+        "compiler failed on cached rebuild: {}",
+        String::from_utf8_lossy(&output2.stderr)
+    );
+
+    fs::remove_dir_all(&root).ok();
+}

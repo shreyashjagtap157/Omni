@@ -11,6 +11,60 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static LINK_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Compile an Omni source string to object file bytes using the full
+/// pipeline (lex → parse → type check → MIR → optimize → codegen → emit).
+/// `export_main` controls whether `omni_main` is emitted as an exported
+/// module symbol (true for the main program, false for dependencies whose
+/// `omni_main` must not collide at link time). `profile` enables MIR
+/// instrumentation so the object imports `__omni_profile_block`.
+fn compile_to_object(source: &str, export_main: bool, profile: bool) -> Vec<u8> {
+    let mut lexer = omni_compiler::Lexer::new(source.to_string());
+    let tokens = lexer.lex();
+
+    let mut parser = omni_compiler::parser::Parser::new(tokens);
+    let stmts = parser.parse_program().unwrap_or_else(|e| {
+        eprintln!("error: parse failed: {e}");
+        process::exit(1);
+    });
+
+    let mut tc = omni_compiler::TypeChecker::new();
+    for stmt in &stmts {
+        tc.check_statement(stmt);
+    }
+    if tc.has_errors() {
+        for err in tc.errors() {
+            eprintln!("error: {}", err.message);
+        }
+        process::exit(1);
+    }
+
+    let builder = omni_compiler::mir::MirBuilder::new();
+    let mut module = builder.build(&stmts).unwrap_or_else(|e| {
+        eprintln!("error: MIR lowering failed: {e}");
+        process::exit(1);
+    });
+
+    omni_compiler::mir::optimize(&mut module).unwrap();
+
+    // Instrument MIR for profiling when requested.
+    if profile {
+        omni_compiler::profiling::instrument(&mut module);
+    }
+
+    let cg = omni_compiler::codegen::Codegen::new().unwrap_or_else(|e| {
+        eprintln!("error: codegen init failed: {:?}", e);
+        process::exit(1);
+    });
+    let product = cg.compile_module(&module, export_main).unwrap_or_else(|e| {
+        eprintln!("error: codegen failed: {:?}", e);
+        process::exit(1);
+    });
+    product.emit().unwrap_or_else(|e| {
+        eprintln!("error: object emission failed: {e}");
+        process::exit(1);
+    })
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
@@ -140,7 +194,7 @@ fn main() {
         eprintln!("error: codegen init failed: {:?}", e);
         process::exit(1);
     });
-    let product = cg.compile_module(&module).unwrap_or_else(|e| {
+    let product = cg.compile_module(&module, true).unwrap_or_else(|e| {
         eprintln!("error: codegen failed: {:?}", e);
         process::exit(1);
     });
@@ -154,11 +208,69 @@ fn main() {
         process::exit(1);
     });
 
-    // Link stage: compile the Omni runtime stubs to an object file and link
-    // it with the emitted object to produce an executable. Without this step
-    // calls to builtin runtime symbols (omni_print, omni_len, …) remain
-    // unresolved, which is a clear link error rather than silently wrong
-    // `Const 0` results.
+    // Link stage: compile each resolved dependency to a cached object file
+    // (`.omni/target/debug/<name>.o`) so the main program's `omni_main` calls
+    // the dependency's symbols at link time. Compiled without exporting
+    // `omni_main` to avoid duplicate-symbol errors when linking multiple deps.
+    let mut dep_objs: Vec<PathBuf> = Vec::new();
+    for dep in &resolved_deps {
+        let manifest_path = match omni_compiler::package::find_manifest(dep.source_path.as_path()) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!(
+                    "error: cannot find manifest for dep {}: {}",
+                    dep.name, e.message
+                );
+                process::exit(1);
+            }
+        };
+        let cache = match omni_compiler::package::cache_dir(&manifest_path) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!(
+                    "error: cannot compute cache dir for dep {}: {}",
+                    dep.name, e.message
+                );
+                process::exit(1);
+            }
+        };
+        let dep_obj = omni_compiler::package::artifact_path(&cache, &dep.name);
+
+        // Reuse cached artifact if present and newer than the manifest.
+        let needs_rebuild = match (fs::metadata(&dep_obj), fs::metadata(&manifest_path)) {
+            (Ok(obj_meta), Ok(man_meta)) => obj_meta.modified().map_or(true, |obj_mod| {
+                man_meta
+                    .modified()
+                    .map_or(true, |man_mod| man_mod > obj_mod)
+            }),
+            _ => true,
+        };
+        if needs_rebuild {
+            fs::create_dir_all(&cache).unwrap_or_else(|e| {
+                eprintln!("error: cannot create cache dir {cache:?}: {e}");
+                process::exit(1);
+            });
+            // Read the dependency's main entry source: convention
+            // `<dep source>/main.omni`.
+            let dep_main = dep.source_path.join("main.omni");
+            let dep_source = fs::read_to_string(&dep_main).unwrap_or_else(|e| {
+                eprintln!("error: cannot read dep main {dep_main:?}: {e}");
+                process::exit(1);
+            });
+            let dep_bytes = compile_to_object(&dep_source, false, false);
+            fs::write(&dep_obj, &dep_bytes).unwrap_or_else(|e| {
+                eprintln!("error: cannot write dep object {dep_obj:?}: {e}");
+                process::exit(1);
+            });
+        }
+        dep_objs.push(dep_obj);
+    }
+
+    // Compile the Omni runtime stubs to an object file and link it with the
+    // emitted object (and all dependency objects) to produce an executable.
+    // Without this step calls to builtin runtime symbols (omni_print,
+    // omni_len, …) remain unresolved, which is a clear link error rather than
+    // silently wrong `Const 0` results.
     let link_output = if run || output_path.ends_with(".exe") {
         let exe_path = if output_path.ends_with(".exe") {
             output_path.clone()
@@ -200,14 +312,16 @@ fn main() {
             "extern \"C\" { fn omni_main() -> i64; }\nfn main() {\n    unsafe { let _ = omni_main(); }\n}\n",
         )
         .expect("write wrapper");
-        let link = Command::new("rustc")
-            .arg(&wrapper)
+        let mut link = Command::new("rustc");
+        link.arg(&wrapper)
             .arg("-Clink-arg=/SUBSYSTEM:CONSOLE")
             .arg(format!("-Clink-arg=/OUT:{}", exe_path))
             .arg(format!("-Clink-arg={}", output_path))
-            .arg(format!("-Clink-arg={}", runtime_obj.display()))
-            .output()
-            .expect("failed to run rustc linker");
+            .arg(format!("-Clink-arg={}", runtime_obj.display()));
+        for dep_obj in &dep_objs {
+            link.arg(format!("-Clink-arg={}", dep_obj.display()));
+        }
+        let link = link.output().expect("failed to run rustc linker");
         if !link.status.success() {
             eprintln!(
                 "error: linking failed: {}",

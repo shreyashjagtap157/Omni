@@ -46,7 +46,7 @@ fn compile_source_with_opts(source: &str, profile: bool) -> Vec<u8> {
 
     // Codegen -> object
     let cg = Codegen::new().expect("codegen init failed");
-    let product = cg.compile_module(&module).expect("codegen failed");
+    let product = cg.compile_module(&module, true).expect("codegen failed");
     product.emit().expect("object emission failed")
 }
 

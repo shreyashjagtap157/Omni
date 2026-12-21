@@ -64,7 +64,16 @@ impl Codegen {
     /// terminators become real branches (`br`/`brz`) so that `JumpIf` is no
     /// longer a stub. Block layout is chosen so that the then-branch of a
     /// `JumpIf` is the layout successor (fall-through) of its block.
-    pub fn compile_module(mut self, module: &MirModule) -> CodegenResult<ObjectProduct> {
+    ///
+    /// When `export_main` is true, the compiled `omni_main` function is
+    /// exported as a module symbol (entry point for the main program). When
+    /// false, `omni_main` is not exported so multiple dependency objects can
+    /// be linked together without duplicate-symbol errors.
+    pub fn compile_module(
+        mut self,
+        module: &MirModule,
+        export_main: bool,
+    ) -> CodegenResult<ObjectProduct> {
         let mut ctx = self.module.make_context();
         // `main` takes no arguments and returns i64 (Omni convention).
         ctx.func
@@ -242,9 +251,14 @@ impl Codegen {
         }
         builder.finalize();
 
+        let linkage = if export_main {
+            Linkage::Export
+        } else {
+            Linkage::Local
+        };
         let func_id = self
             .module
-            .declare_function("omni_main", Linkage::Export, &ctx.func.signature)
+            .declare_function("omni_main", linkage, &ctx.func.signature)
             .map_err(|e| CodegenError {
                 message: format!("failed to declare module function: {e}"),
             })?;
@@ -725,7 +739,7 @@ impl Default for Codegen {
 /// Emit a MIR module to an object file buffer.
 pub fn emit_object(module: &MirModule) -> CodegenResult<ObjectProduct> {
     let cg = Codegen::new()?;
-    cg.compile_module(module)
+    cg.compile_module(module, true)
 }
 
 #[cfg(test)]
