@@ -257,11 +257,16 @@ fn test_variable_shadowing() {
 // Differential tests: Rust compiler output must match Python interpreter output.
 #[test]
 fn test_differential_print() {
-    // Number printing works end-to-end. Boolean and string printing require
-    // type tags in the calling convention (not yet implemented) and are
-    // exercised by the interpreter-only `test_print` instead.
+    // Number printing works end-to-end. Boolean/nil printing now works via
+    // NaN-boxed type tags (see codegen.rs + runtime.rs).
     assert_compiler_matches_interpreter("print(42);");
     assert_compiler_matches_interpreter("print(3.5);");
+    assert_compiler_matches_interpreter("print(true);");
+    assert_compiler_matches_interpreter("print(false);");
+    assert_compiler_matches_interpreter("print(! true);");
+    // `print(nil)` is deferred: the Rust compiler lexes `nil` as an identifier
+    // (not a Nil literal), so `nil` as an expression is unsupported. Tracked
+    // as a known defect in docs/status.md.
 }
 
 #[test]

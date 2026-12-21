@@ -23,7 +23,7 @@ Status Document Owner: Project owner
 
 ## Current State
 Stage B work complete to date:
-- `src/compiler/src/codegen.rs`: JumpIf→Brif branch lowering fixed; `f64_binop` helper for f64 arithmetic (bitcast→operate→bitcast); f64 comparisons via FloatCC; f64 Neg via bitcast/fneg/bitcast; inline `int`/`float`/`bool` conversion for immediate literal args; unique temp file names per link stage (pid + counter) fixing parallel-test collisions.
+- `src/compiler/src/codegen.rs`: JumpIf→Brif branch lowering fixed; `f64_binop` helper for f64 arithmetic (bitcast→operate→bitcast); f64 comparisons via icmp (tag-aware Eq/Ne); f64 Neg via bitcast/fneg/bitcast; NaN-boxed type tags for bool/nil; truthy-aware Not and JumpIf matching the interpreter's `_is_truthy`; inline `int`/`float`/`bool` conversion for immediate literal args; unique temp file names per link stage (pid + counter) fixing parallel-test collisions.
 - `src/compiler/src/main.rs`: `--run` flag; unique temp names for `omni_runtime_*`/`omni_wrapper_*`; rustc as linker driver with wrapper calling `omni_main`.
 - `src/compiler/src/lib.rs`: lexer column underflow fixed (saturating_sub).
 - `src/compiler/src/mir.rs`: builtin calls lower to real `Inst::Call { func: "omni_*", args, dst }` instead of `Const 0` placeholders.
@@ -44,7 +44,8 @@ Stage B work complete to date:
 
 ## Known Defects
 - `len`/`type`/`str`: runtime stubs return 0 (deferred; need string representation + type-tag calling convention).
-- `print(bool)`/`print(string)`: print f64 bit patterns, not `"true"`/`"string"` (deferred; need type tags).
+- `print(string)`: prints f64 bit pattern `0` for string literals (deferred; need type tags + string table).
+- `print(nil)`: deferred — the Rust compiler lexes `nil` as an identifier, not a Nil literal (known defect: nil literal support).
 - `omni_float` on non-literal non-f64 args (int/bool): identity, incorrect without type tags (deferred).
 - MIR optimizations (constant folding, copy propagation, CSE, DCE) run but LIR lowering drops several comparison/mod ops (Le/Gt/Ge/Mod lower to no-op) — matches codegen which handles them directly.
 

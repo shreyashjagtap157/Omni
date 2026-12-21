@@ -187,6 +187,14 @@ impl Codegen {
                     else_target,
                 }) => {
                     let c = value_to_crane(&mut builder, &mut declared, &mut defined, cond)?;
+                    // Truthiness of the condition: nil/f64-zero falsy; everything
+                    // else truthy (so `if`/`while` on any value match the
+                    // interpreter's `_is_truthy`).
+                    let zero = builder.ins().iconst(types::I64, 0);
+                    let nil_tag = builder.ins().iconst(types::I64, TAG_NIL as i64);
+                    let is_zero = builder.ins().icmp(IntCC::Equal, c, zero);
+                    let is_nil = builder.ins().icmp(IntCC::Equal, c, nil_tag);
+                    let falsy = builder.ins().bor(is_zero, is_nil);
                     let then_blk = block_map.get(then_target).ok_or_else(|| CodegenError {
                         message: format!("unknown jump target {then_target}"),
                     })?;
@@ -198,8 +206,8 @@ impl Codegen {
                     builder.ins().build(
                         InstructionData::Brif {
                             opcode: Opcode::Brif,
-                            arg: c,
-                            blocks: [then_dest, else_dest],
+                            arg: falsy, // branch to then when NOT falsy (truthy)
+                            blocks: [else_dest, then_dest],
                         },
                         types::INVALID,
                     );
@@ -361,12 +369,9 @@ fn emit_inst(
         Inst::Eq { dst, lhs, rhs } => {
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
-            let f64_eq = |b: &mut FunctionBuilder, l: ir::Value, r: ir::Value| {
-                let lf = b.ins().bitcast(types::F64, ir::MemFlags::new(), l);
-                let rf = b.ins().bitcast(types::F64, ir::MemFlags::new(), r);
-                b.ins().fcmp(FloatCC::Equal, lf, rf)
-            };
-            let cmp = f64_eq(builder, l, r);
+            // Integer equality on tagged bit patterns (f64 `fcmp` would return
+            // false for NaN-tagged values like bool/nil since NaN != NaN).
+            let cmp = builder.ins().icmp(IntCC::Equal, l, r);
             let val = builder.ins().uextend(types::I64, cmp);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
@@ -374,12 +379,7 @@ fn emit_inst(
         Inst::Ne { dst, lhs, rhs } => {
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
-            let f64_ne = |b: &mut FunctionBuilder, l: ir::Value, r: ir::Value| {
-                let lf = b.ins().bitcast(types::F64, ir::MemFlags::new(), l);
-                let rf = b.ins().bitcast(types::F64, ir::MemFlags::new(), r);
-                b.ins().fcmp(FloatCC::NotEqual, lf, rf)
-            };
-            let cmp = f64_ne(builder, l, r);
+            let cmp = builder.ins().icmp(IntCC::NotEqual, l, r);
             let val = builder.ins().uextend(types::I64, cmp);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
@@ -447,9 +447,15 @@ fn emit_inst(
         }
         Inst::Not { dst, src } => {
             let v = value_to_crane(builder, declared, defined, src)?;
+            // Truthiness: nil (0x7FF0...2) is falsy; f64 zero is falsy; every
+            // other bit pattern (incl. bool true = 0x7FF0...1) is truthy.
             let zero = builder.ins().iconst(types::I64, 0);
-            let cmp = builder.ins().icmp(IntCC::Equal, v, zero);
-            let val = builder.ins().uextend(types::I64, cmp);
+            let nil_tag = builder.ins().iconst(types::I64, TAG_NIL as i64);
+            let is_zero = builder.ins().icmp(IntCC::Equal, v, zero);
+            let is_nil = builder.ins().icmp(IntCC::Equal, v, nil_tag);
+            let falsy = builder.ins().bor(is_zero, is_nil);
+            let val = builder.ins().uextend(types::I64, falsy);
+            // not truthy = falsy
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
@@ -549,13 +555,36 @@ fn value_to_crane(
     }
 }
 
+/// Tagged-value NaN-boxing scheme (matching the Python reference interpreter).
+///
+/// Every Omni value is an i64 bit pattern:
+///   - numbers: raw f64 bits (tagged by NaN payload == 0)
+///   - bool:    0x7FF0_0000_0000_0001 (true) / 0x7FF0_0000_0000_0000 (false)
+///   - nil:     0x7FF0_0000_0000_0002
+///   - string:  deferred (returns 0 placeholder, see capability matrix)
+///
+/// Tags live in the quiet-NaN space so arithmetic bitcasts never collide with
+/// a real f64 bit pattern (real f64s never have this exponent + payload).
+const TAG_NAN_PAYLOAD: u64 = 0x7FF0_0000_0000_0000;
+const TAG_BOOL_TRUE: u64 = TAG_NAN_PAYLOAD | 1;
+const TAG_BOOL_FALSE: u64 = TAG_NAN_PAYLOAD;
+const TAG_NIL: u64 = TAG_NAN_PAYLOAD | 2;
+
 fn imm_to_crane(builder: &mut FunctionBuilder, imm: &Immediate) -> CodegenResult<ir::Value> {
     match imm {
         Immediate::I64(n) => Ok(builder.ins().iconst(types::I64, *n)),
         Immediate::I32(n) => Ok(builder.ins().iconst(types::I64, *n as i64)),
         Immediate::F64(n) => Ok(builder.ins().iconst(types::I64, n.to_bits() as i64)),
         Immediate::F32(n) => Ok(builder.ins().iconst(types::I64, n.to_bits() as i64)),
-        Immediate::Bool(b) => Ok(builder.ins().iconst(types::I64, if *b { 1 } else { 0 })),
+        Immediate::Bool(b) => Ok(builder.ins().iconst(
+            types::I64,
+            if *b {
+                TAG_BOOL_TRUE as i64
+            } else {
+                TAG_BOOL_FALSE as i64
+            },
+        )),
+        Immediate::Nil => Ok(builder.ins().iconst(types::I64, TAG_NIL as i64)),
         Immediate::Label(_) => Ok(builder.ins().iconst(types::I64, 0)),
         Immediate::Offset(o) => Ok(builder.ins().iconst(types::I64, *o as i64)),
     }
@@ -578,6 +607,7 @@ fn imm_to_int_bits(imm: &Immediate) -> i64 {
                 0.0
             }
         }
+        Immediate::Nil => 0.0,
         Immediate::Label(_) => 0.0,
         Immediate::Offset(o) => *o as f64,
     };
@@ -597,6 +627,7 @@ fn imm_to_f64_bits(imm: &Immediate) -> i64 {
             let f: f64 = if *b { 1.0 } else { 0.0 };
             f.to_bits() as i64
         }
+        Immediate::Nil => 0,
         Immediate::Label(_) => 0,
         Immediate::Offset(o) => (*o as f64).to_bits() as i64,
     }
@@ -642,6 +673,7 @@ fn imm_to_bool_bits(imm: &Immediate) -> i64 {
                 0
             }
         }
+        Immediate::Nil => 0,
         Immediate::Label(_) => 0,
         Immediate::Offset(o) => {
             if *o != 0 {

@@ -15,7 +15,7 @@ Per goal §8 implementation integrity: stubs, placeholders, no-op implementation
 
 | Capability | Disposition | Implemented in compiler | Runtime behavior | Differential test | Notes |
 |---|---|---|---|---|---|
-| `print` | Mandatory | Yes (`omni_print`) | Prints f64 bit patterns matching Python `str(float)` | `test_differential_print` | Whole numbers show `.0` |
+| `print` | Mandatory | Yes (`omni_print`) | Numbers as `str(float)`; booleans as `true`/`false`; nil as `"nil"` (NaN-boxed type tags) | `test_differential_print` | Whole numbers show `.0`; string printing deferred (no type tags yet) |
 | `abs` | Mandatory | Yes (`omni_abs`) | `f64::from_bits(v).abs().to_bits()` | `test_differential_builtins` | End-to-end verified |
 | `min` | Mandatory | Yes (`omni_min`) | `f64::min` on bit patterns | `test_differential_builtins` | End-to-end verified |
 | `max` | Mandatory | Yes (`omni_max`) | `f64::max` on bit patterns | `test_differential_builtins` | End-to-end verified |

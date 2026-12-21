@@ -309,6 +309,7 @@ fn imm_as_i64(imm: &crate::mir::Immediate) -> Result<i64, String> {
         crate::mir::Immediate::F64(n) => Ok(*n as i64),
         crate::mir::Immediate::F32(n) => Ok(*n as i64),
         crate::mir::Immediate::Bool(b) => Ok(if *b { 1 } else { 0 }),
+        crate::mir::Immediate::Nil => Ok(0),
         _ => Err(format!("cannot fold immediate {:?} to i64", imm)),
     }
 }

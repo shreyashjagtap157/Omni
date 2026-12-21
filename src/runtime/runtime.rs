@@ -14,14 +14,30 @@
 //! resolve to real implementations instead of silently returning `Const 0`.
 //! Until then, compiled builtin calls behave as link-time stubs.
 
+/// Tag constants (must match the compiler's NaN-boxing scheme in codegen.rs).
+const TAG_NAN_PAYLOAD: u64 = 0x7FF0_0000_0000_0000;
+const TAG_BOOL_TRUE: u64 = TAG_NAN_PAYLOAD | 1;
+const TAG_BOOL_FALSE: u64 = TAG_NAN_PAYLOAD;
+const TAG_NIL: u64 = TAG_NAN_PAYLOAD | 2;
+
 /// Print values to stdout, followed by a newline.
 ///
-/// The argument is an i64 bit pattern of an f64 number. Prints the f64 value
-/// matching the interpreter's `str()` output (e.g. `42.0`).
+/// The argument is an i64 tag/bit pattern per the Omni calling convention:
+/// booleans print as `true`/`false`, nil prints as `"nil"`, numbers print as
+/// their decimal representation matching Python's `str(float)`.
 #[no_mangle]
 pub extern "C" fn omni_print(a: i64) -> i64 {
-    let f = f64::from_bits(a as u64);
-    println!("{}", format_f64(f));
+    let bits = a as u64;
+    if bits == TAG_BOOL_TRUE {
+        println!("true");
+    } else if bits == TAG_BOOL_FALSE {
+        println!("false");
+    } else if bits == TAG_NIL {
+        println!("nil");
+    } else {
+        let f = f64::from_bits(bits);
+        println!("{}", format_f64(f));
+    }
     0
 }
 

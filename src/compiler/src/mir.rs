@@ -26,6 +26,7 @@ pub enum Immediate {
     F64(f64),
     F32(f32),
     Bool(bool),
+    Nil,
     Label(String),
     Offset(i32),
 }
@@ -40,6 +41,7 @@ impl Hash for Immediate {
             Immediate::F64(n) => n.to_bits().hash(state),
             Immediate::F32(n) => n.to_bits().hash(state),
             Immediate::Bool(b) => b.hash(state),
+            Immediate::Nil => 0u8.hash(state),
             Immediate::Label(s) => s.hash(state),
             Immediate::Offset(o) => o.hash(state),
         }
@@ -536,7 +538,7 @@ impl MirBuilder {
                 let dst = self.next_reg();
                 self.current_insts.push(Inst::Const {
                     dst: dst.clone(),
-                    imm: Immediate::I64(0),
+                    imm: Immediate::Nil,
                 });
                 Ok(dst)
             }
