@@ -76,15 +76,21 @@ impl Codegen {
         ctx.func.name = UserFuncName::User(UserExternalName::new(0, 0));
 
         // Pre-declare functions referenced by Inst::Call before the builder
-        // borrows ctx.func mutably.
+        // borrows ctx.func mutably. Builtin runtime functions use signatures
+        // matching the Omni calling convention: all arguments are passed as
+        // i64 and the result is returned as i64.
         let mut call_funcs: HashMap<String, FuncRef> = HashMap::new();
         for block in module.blocks.values() {
             for inst in &block.insts {
-                if let Inst::Call { func, .. } = inst {
+                if let Inst::Call { func, args, dst: _ } = inst {
                     if call_funcs.contains_key(func) {
                         continue;
                     }
-                    let sig = self.module.make_signature();
+                    let mut sig = self.module.make_signature();
+                    for _ in 0..args.len() {
+                        sig.params.push(ir::AbiParam::new(types::I64));
+                    }
+                    sig.returns.push(ir::AbiParam::new(types::I64));
                     let imported = self
                         .module
                         .declare_function(func, Linkage::Import, &sig)
