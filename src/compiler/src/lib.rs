@@ -7,6 +7,7 @@ pub mod codegen;
 pub mod dwarf;
 pub mod lir;
 pub mod mir;
+pub mod package;
 pub mod parser;
 pub mod profiling;
 
