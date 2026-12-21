@@ -290,6 +290,9 @@ impl Parser {
         if self.match_keyword("false") {
             return Ok(Expr::Boolean(false));
         }
+        if self.match_keyword("nil") {
+            return Ok(Expr::Nil);
+        }
         if self.match_token(&Token::Identifier(String::new())) {
             let tok = self.previous().clone();
             if let Token::Identifier(name) = tok {

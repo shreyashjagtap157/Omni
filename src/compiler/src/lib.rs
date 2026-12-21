@@ -406,6 +406,7 @@ impl Lexer {
             "dyn" => Keyword("dyn".to_string()),
             "type" => Keyword("type".to_string()),
             "const" => Keyword("const".to_string()),
+            "nil" => Token::Keyword("nil".to_string()),
             _ => Identifier(ident.to_string()),
         }
     }

@@ -264,9 +264,9 @@ fn test_differential_print() {
     assert_compiler_matches_interpreter("print(true);");
     assert_compiler_matches_interpreter("print(false);");
     assert_compiler_matches_interpreter("print(! true);");
-    // `print(nil)` is deferred: the Rust compiler lexes `nil` as an identifier
-    // (not a Nil literal), so `nil` as an expression is unsupported. Tracked
-    // as a known defect in docs/status.md.
+    // `nil` is now lexed as a Nil literal and lowered to `Immediate::Nil` →
+    // `TAG_NIL`, so `print(nil)` matches the interpreter end-to-end.
+    assert_compiler_matches_interpreter("print(nil);");
 }
 
 #[test]

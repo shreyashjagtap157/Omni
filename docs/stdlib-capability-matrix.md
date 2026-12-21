@@ -24,7 +24,7 @@ Per goal §8 implementation integrity: stubs, placeholders, no-op implementation
 | `len` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs string-length runtime |
 | `type` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs type-tag runtime |
 | `str` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs string-render runtime |
-| `bool` | Deferred | Partial (`omni_bool` works) | `v != 0 ? 1 : 0` | None | Printing bool requires type tags |
+| `bool` | Implemented | Yes (`omni_bool` + print via NaN-boxed tags) | `v != 0 ? 1 : 0`; printed as `true`/`false` via NaN-boxed type tags | `test_differential_print` | Conversion + printing verified end-to-end |
 
 ## Deferred rationale
 
@@ -39,7 +39,7 @@ Per goal §8 implementation integrity: stubs, placeholders, no-op implementation
 
 ## Next actions
 
-1. Implement real runtime for `int`/`float` (f64↔i64 conversion on bit patterns).
-2. Implement `len`/`type`/`str` with string representation + type tags.
-3. Add type tags to the calling convention so `print(bool)`/`print(string)` match the interpreter.
+1. Implement real runtime for `int`/`float` (f64↔i64 conversion on bit patterns) — done.
+2. Implement `len`/`type`/`str` with string representation + type tags — deferred (cranelift 0.110 has no `symbol_value` IR instruction, so pointer-based strings are blocked).
+3. `print(bool)` printing done via NaN-boxed type tags (DEC-2026-12-21-002); `print(string)` deferred.
 4. Add differential conformance tests for each once implemented; move disposition to Implemented.
