@@ -161,10 +161,10 @@ Evidence: 19 tests passing (8 unit + 11 conformance), build clean, pushed to `or
 ### Stage B — Production Platform (in progress)
 - [ ] Full standard library
 - [ ] Optimized code generation (MIR optimizations: constant folding, copy propagation, dead code elimination to fixpoint)
-- [ ] Debug information (DWARF)
-- [ ] Profiling support
+- [x] Debug information (DWARF) — emitted and end-to-end verified via gimli round-trip
+- [x] Profiling support — `--profile` flag + MIR instrumentation + runtime consumer wired
 - [ ] Package manager integration
-- [ ] Complete `JumpIf` → `Brif` branch lowering in `codegen.rs` (in-flight; see §11)
+- [x] Complete `JumpIf` → `Brif` branch lowering in `codegen.rs`
 
 ### Stage C — Self-hosting and Compiler Trust (not started)
 - [ ] Compiler written in Omni

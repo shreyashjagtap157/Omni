@@ -55,8 +55,8 @@ None - all tasks proceeding.
 ## Stage B Completion Criteria (in progress)
 - [x] Full standard library (builtins implemented: print/abs/min/max/int/float/bool; len/type/str deferred)
 - [x] Optimized code generation (MIR optimizations to fixpoint: constant folding, copy propagation, CSE, DCE)
-- [ ] Debug information (DWARF) — emitted, needs end-to-end verification
-- [ ] Profiling support — `--profile` added, runtime consumer not yet wired
+- [x] Debug information (DWARF) — emitted and end-to-end verified via gimli round-trip (compile unit + DW_TAG_subprogram for omni_main)
+- [x] Profiling support — `--profile` CLI flag + MIR instrumentation pass + runtime consumer (`__omni_profile_block`, `omni_profile_dump`) wired
 - [ ] Package manager integration — Phase 2 + Phase 3 foundation done, not yet wired into end-to-end builds
 - [x] Complete `JumpIf` → `Brif` branch lowering in `codegen.rs`
 
