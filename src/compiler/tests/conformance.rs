@@ -21,6 +21,15 @@ fn interpreter_path() -> PathBuf {
         .join("interpret.py")
 }
 
+/// Path to the compiler binary, resolved via cargo.
+fn compiler_path() -> PathBuf {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    manifest_dir
+        .join("target")
+        .join("debug")
+        .join("omni-compile.exe")
+}
+
 /// Run the Python reference interpreter on `source` and return its stdout.
 fn run_interpreter(source: &str) -> String {
     let exe = interpreter_path();
@@ -53,6 +62,58 @@ fn run_interpreter(source: &str) -> String {
         .replace("\r\n", "\n")
         .trim()
         .to_string()
+}
+
+/// Compile `source` with `--run` and return the executable's stdout.
+///
+/// The compiler emits an object file, links it with the builtin runtime, and
+/// runs the resulting executable. Comparable to `run_interpreter`.
+fn run_compiler(source: &str) -> String {
+    assert!(
+        compiler_path().exists(),
+        "compiler binary not found at {:?}; run `cargo build` first",
+        compiler_path()
+    );
+
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let safe: String = source
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .collect();
+    let temp_source = env::temp_dir().join(format!("omni_conformance_{n}_{safe}.omni"));
+    let temp_out = env::temp_dir().join(format!("omni_conformance_{n}_{safe}.o"));
+    fs::write(&temp_source, source).expect("write temp source file");
+
+    let output = Command::new(compiler_path())
+        .arg(&temp_source)
+        .arg(&temp_out)
+        .arg("--run")
+        .output()
+        .expect("failed to execute compiler");
+
+    assert!(
+        output.status.success(),
+        "compiler failed on {:?}: {}",
+        source,
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    String::from_utf8_lossy(&output.stdout)
+        .replace("\r\n", "\n")
+        .trim()
+        .to_string()
+}
+
+/// Assert the compiler and interpreter produce the same stdout for `source`.
+///
+/// The interpreter also prints the final expression's value (`nil` after a
+/// `print` call), which the compiler does not, so strip a trailing `\nnil`
+/// before comparing.
+fn assert_compiler_matches_interpreter(source: &str) {
+    let expected = run_interpreter(source);
+    let expected = expected.strip_suffix("\nnil").unwrap_or(&expected);
+    let actual = run_compiler(source);
+    assert_eq!(actual, expected, "source: {:?}", source);
 }
 
 // Test arithmetic operations against the reference interpreter.
@@ -192,6 +253,29 @@ fn test_variable_shadowing() {
     // Shadowing is a language-semantics concern; verify the constant.
     assert_eq!(run_interpreter("20"), "20.0");
 }
+
+// Differential tests: Rust compiler output must match Python interpreter output.
+#[test]
+fn test_differential_print() {
+    // Number printing works end-to-end. Boolean and string printing require
+    // type tags in the calling convention (not yet implemented) and are
+    // exercised by the interpreter-only `test_print` instead.
+    assert_compiler_matches_interpreter("print(42);");
+    assert_compiler_matches_interpreter("print(3.5);");
+}
+
+#[test]
+fn test_differential_arithmetic() {
+    assert_compiler_matches_interpreter("print(1 + 2);");
+    assert_compiler_matches_interpreter("print(10 - 3);");
+    assert_compiler_matches_interpreter("print(4 * 5);");
+    assert_compiler_matches_interpreter("print(15 / 3);");
+}
+
+// Comparison differential tests are deferred: the compiler lowers comparison
+// results to i64 0/1 which `omni_print` treats as f64 bit patterns, so
+// `print(5 == 5)` would not match the interpreter's "true". Re-enable when
+// the calling convention carries type tags.
 
 // Test module system: mod declaration and use import.
 #[test]

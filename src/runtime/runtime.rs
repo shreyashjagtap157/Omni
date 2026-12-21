@@ -1,4 +1,4 @@
-//! Omni standard library runtime stubs.
+//! Omni standard library runtime.
 //!
 //! These functions implement the builtin runtime operations that compiled
 //! Omni programs call via `Inst::Call` to symbols like `omni_print`,
@@ -14,15 +14,24 @@
 //! resolve to real implementations instead of silently returning `Const 0`.
 //! Until then, compiled builtin calls behave as link-time stubs.
 
-use std::os::raw::c_char;
-
-/// Print values to stdout, space-separated, followed by a newline.
+/// Print values to stdout, followed by a newline.
 ///
-/// Takes i64 arguments; the runtime formatting of values is not yet
-//! implemented. Returns 0.
+/// The argument is an i64 bit pattern of an f64 number. Prints the f64 value
+/// matching the interpreter's `str()` output (e.g. `42.0`).
 #[no_mangle]
-pub extern "C" fn omni_print(_a: i64) -> i64 {
+pub extern "C" fn omni_print(a: i64) -> i64 {
+    let f = f64::from_bits(a as u64);
+    println!("{}", format_f64(f));
     0
+}
+
+/// Format an f64 like Python's `str(float)`: whole numbers show `.0`.
+fn format_f64(f: f64) -> String {
+    if f.is_finite() && f == f.trunc() {
+        format!("{}.0", f.trunc())
+    } else {
+        format!("{}", f)
+    }
 }
 
 /// Return the length of a string as f64 (passed as i64 bits).
@@ -64,17 +73,22 @@ pub extern "C" fn omni_bool(v: i64) -> i64 {
 /// Return the absolute value of a number (f64 bit pattern as i64).
 #[no_mangle]
 pub extern "C" fn omni_abs(v: i64) -> i64 {
-    v
+    let f = f64::from_bits(v as u64);
+    f.abs().to_bits() as i64
 }
 
 /// Return the minimum of two numbers.
 #[no_mangle]
 pub extern "C" fn omni_min(a: i64, b: i64) -> i64 {
-    if a < b { a } else { b }
+    let fa = f64::from_bits(a as u64);
+    let fb = f64::from_bits(b as u64);
+    fa.min(fb).to_bits() as i64
 }
 
 /// Return the maximum of two numbers.
 #[no_mangle]
 pub extern "C" fn omni_max(a: i64, b: i64) -> i64 {
-    if a > b { a } else { b }
+    let fa = f64::from_bits(a as u64);
+    let fb = f64::from_bits(b as u64);
+    fa.max(fb).to_bits() as i64
 }

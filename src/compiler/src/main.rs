@@ -6,16 +6,22 @@ use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::PathBuf;
-use std::process;
+use std::process::{self, Command};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static LINK_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: omni-compile <input.omni> [output.o] [--profile] [--pkg <manifest>]");
+        eprintln!(
+            "Usage: omni-compile <input.omni> [output.o] [--profile] [--run] [--pkg <manifest>]"
+        );
         process::exit(1);
     }
 
     let mut profile = false;
+    let mut run = false;
     let mut pkg_manifest: Option<PathBuf> = None;
     let mut input_path = None;
     let mut output_path = None;
@@ -23,6 +29,7 @@ fn main() {
     while let Some(arg) = args_iter.next() {
         match arg.as_str() {
             "--profile" => profile = true,
+            "--run" => run = true,
             "--pkg" => {
                 pkg_manifest = args_iter
                     .next()
@@ -147,10 +154,87 @@ fn main() {
         process::exit(1);
     });
 
+    // Link stage: compile the Omni runtime stubs to an object file and link
+    // it with the emitted object to produce an executable. Without this step
+    // calls to builtin runtime symbols (omni_print, omni_len, …) remain
+    // unresolved, which is a clear link error rather than silently wrong
+    // `Const 0` results.
+    let link_output = if run || output_path.ends_with(".exe") {
+        let exe_path = if output_path.ends_with(".exe") {
+            output_path.clone()
+        } else {
+            format!("{output_path}.exe")
+        };
+        let pid = std::process::id();
+        let n = LINK_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let runtime_obj = env::temp_dir().join(format!("omni_runtime_{pid}_{n}.obj"));
+        let runtime_src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("src")
+            .join("runtime")
+            .join("runtime.rs");
+        let rustc = Command::new("rustc")
+            .arg("--crate-type=lib")
+            .arg("--emit=obj")
+            .arg("-o")
+            .arg(&runtime_obj)
+            .arg(&runtime_src)
+            .output()
+            .expect("failed to run rustc for runtime");
+        if !rustc.status.success() {
+            eprintln!(
+                "error: failed to compile runtime: {}",
+                String::from_utf8_lossy(&rustc.stderr)
+            );
+            process::exit(1);
+        }
+
+        // Use rustc as the linker driver so Rust std (used by the runtime's
+        // println!) resolves correctly. rustc takes one positional input; use
+        // a small wrapper source that calls the Omni omni_main entry point,
+        // and pass the Omni object + runtime object as linker args.
+        let wrapper = env::temp_dir().join(format!("omni_wrapper_{pid}_{n}.rs"));
+        fs::write(
+            &wrapper,
+            "extern \"C\" { fn omni_main() -> i64; }\nfn main() {\n    unsafe { let _ = omni_main(); }\n}\n",
+        )
+        .expect("write wrapper");
+        let link = Command::new("rustc")
+            .arg(&wrapper)
+            .arg("-Clink-arg=/SUBSYSTEM:CONSOLE")
+            .arg(format!("-Clink-arg=/OUT:{}", exe_path))
+            .arg(format!("-Clink-arg={}", output_path))
+            .arg(format!("-Clink-arg={}", runtime_obj.display()))
+            .output()
+            .expect("failed to run rustc linker");
+        if !link.status.success() {
+            eprintln!(
+                "error: linking failed: {}",
+                String::from_utf8_lossy(&link.stderr)
+            );
+            process::exit(1);
+        }
+        if run {
+            let run_out = Command::new(&exe_path)
+                .output()
+                .expect("failed to run executable");
+            print!("{}", String::from_utf8_lossy(&run_out.stdout));
+            eprint!("{}", String::from_utf8_lossy(&run_out.stderr));
+            process::exit(run_out.status.code().unwrap_or(1));
+        }
+        Some(exe_path)
+    } else {
+        None
+    };
+
     println!(
         "compiled {input_path} -> {output_path} ({} bytes)",
         bytes.len()
     );
+    if let Some(exe) = &link_output {
+        println!("linked   {input_path} -> {exe}");
+    }
     for dep in &resolved_deps {
         println!("  dependency: {} -> {:?}", dep.name, dep.source_path);
     }
