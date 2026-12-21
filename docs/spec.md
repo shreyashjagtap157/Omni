@@ -70,9 +70,13 @@ StructType     ::= Identifier ("<" Type ("," Type)* ">")?
 ## 4. Semantics
 
 ### 4.1 Module System
-- Items are lexically scoped
-- `pub` makes items visible outside their module
-- `use` creates aliases for paths
+- Items are lexically scoped within their enclosing module.
+- `pub` makes an item visible outside its defining module; items are private by default.
+- `use` creates a name binding in the current scope pointing to an item path; paths are `::`-separated.
+- `mod name { ... }` declares an inline module whose items are scoped under `name`.
+- Items may be referenced across modules via `path::to::item`; only `pub` items are visible externally.
+- Circular module dependencies are forbidden and rejected at compile time.
+- Module resolution happens entirely at compile time; no dynamic code loading.
 
 ### 4.2 Ownership and Borrowing
 - Each value has exactly one owner

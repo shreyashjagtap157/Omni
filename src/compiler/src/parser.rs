@@ -30,6 +30,12 @@ impl Parser {
         if self.match_keyword("let") {
             return self.let_declaration();
         }
+        if self.match_keyword("mod") {
+            return self.mod_declaration();
+        }
+        if self.match_keyword("use") {
+            return self.use_declaration();
+        }
         self.statement()
     }
 
@@ -51,6 +57,42 @@ impl Parser {
             ty,
             initializer,
         })
+    }
+
+    fn mod_declaration(&mut self) -> Result<Stmt, String> {
+        let name = self.expect_identifier()?;
+        self.expect_token(&Token::LeftBrace, "'{'")?;
+        let mut items = Vec::new();
+        while !self.match_token(&Token::RightBrace) && !self.is_at_end() {
+            items.push(self.declaration()?);
+        }
+        Ok(Stmt::Mod { name, items })
+    }
+
+    fn use_declaration(&mut self) -> Result<Stmt, String> {
+        let path = self.parse_path()?;
+        let alias = if self.match_keyword("as") {
+            Some(self.expect_identifier()?)
+        } else {
+            None
+        };
+        self.consume_semicolon()?;
+        Ok(Stmt::Use { path, alias })
+    }
+
+    /// Parse a `::`-separated path: `foo::bar::baz`.
+    fn parse_path(&mut self) -> Result<Vec<String>, String> {
+        let first = self.expect_identifier()?;
+        let mut path = vec![first];
+        while self.match_token(&Token::Colon) {
+            // Allow both `::` and a single `:` between segments.
+            if self.match_token(&Token::Colon) {
+                // already consumed the second ':'; continue to segment
+            }
+            let segment = self.expect_identifier()?;
+            path.push(segment);
+        }
+        Ok(path)
     }
 
     fn statement(&mut self) -> Result<Stmt, String> {

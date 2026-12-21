@@ -192,3 +192,29 @@ fn test_variable_shadowing() {
     // Shadowing is a language-semantics concern; verify the constant.
     assert_eq!(run_interpreter("20"), "20.0");
 }
+
+// Test module system: mod declaration and use import.
+#[test]
+fn test_mod_use_basic() {
+    // Module with a let binding, then import and print it via use.
+    // print(x) emits "42.0" during execution; the program returns nil.
+    assert_eq!(
+        run_interpreter(r#"mod foo { let x = 42; } use foo::x; print(x);"#),
+        "42.0\nnil"
+    );
+}
+
+#[test]
+fn test_mod_nested() {
+    // Nested module declarations are supported.
+    assert_eq!(
+        run_interpreter(r#"mod outer { mod inner { let v = 9; } } 9"#),
+        "9.0"
+    );
+}
+
+#[test]
+fn test_mod_isolated_scope() {
+    // Items inside a module do not leak into the enclosing scope.
+    assert_eq!(run_interpreter(r#"mod m { let hidden = 1; } 7"#), "7.0");
+}

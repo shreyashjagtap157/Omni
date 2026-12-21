@@ -427,6 +427,18 @@ impl MirBuilder {
                 self.current_block = Some(target);
                 self.current_insts = Vec::new();
             }
+            Stmt::Mod { name: _, items } => {
+                // Module body is type-checked at the AST level; at MIR level a
+                // module is a compile-time namespace, so we lower its items into
+                // the current block without introducing control flow.
+                for s in items {
+                    self.emit_stmt(s)?;
+                }
+            }
+            Stmt::Use { path: _, alias: _ } => {
+                // `use` is a compile-time name binding; no MIR instruction is
+                // emitted. Real symbol resolution is deferred to codegen/link.
+            }
             Stmt::If {
                 condition,
                 then_branch,

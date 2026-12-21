@@ -412,6 +412,53 @@ class Call(Expr):
     arguments: List[Expr]
 
 
+# Statements (module bodies may contain them)
+
+
+@dataclass
+class Stmt:
+    pass
+
+
+@dataclass
+class LetStmt(Stmt):
+    name: str
+    value: Expr
+
+
+@dataclass
+class ExprStmt(Stmt):
+    expr: Expr
+
+
+@dataclass
+class Item:
+    """A top-level program item."""
+    stmt: Optional[Stmt] = None
+    mod: Optional['ModItem'] = None
+    use: Optional['UseItem'] = None
+
+
+@dataclass
+class ModItem:
+    """`mod name { ... }` module declaration."""
+    name: str
+    items: List['Item']
+
+
+@dataclass
+class UseItem:
+    """`use path::to::item as alias;` path alias."""
+    path: List[str]
+    alias: Optional[str] = None
+
+
+@dataclass
+class Program:
+    """A complete Omni program: a list of items."""
+    items: List[Item]
+
+
 class Parser:
     """Parses tokens into an Abstract Syntax Tree."""
 
@@ -419,8 +466,64 @@ class Parser:
         self.tokens = tokens
         self.current = 0
 
+    def parse_program(self) -> Program:
+        """Parse a full program: a sequence of items."""
+        items: List[Item] = []
+        while not self.is_at_end():
+            items.append(self.parse_item())
+        return Program(items)
+
+    def parse_item(self) -> Item:
+        """Parse a single top-level item."""
+        if self.match(TokenKind.MOD):
+            return Item(mod=self.parse_mod_item())
+        if self.match(TokenKind.USE):
+            return Item(use=self.parse_use_item())
+        return Item(stmt=self.parse_statement())
+
+    def parse_statement(self) -> Stmt:
+        """Parse a statement: let binding or expression."""
+        if self.match(TokenKind.LET):
+            name = self.consume(TokenKind.IDENTIFIER, "Expect variable name after 'let'.")
+            self.consume(TokenKind.ASSIGN, "Expect '=' after variable name in 'let'.")
+            value = self.expression()
+            self.consume(TokenKind.SEMICOLON, "Expect ';' after 'let' initializer.")
+            return LetStmt(name=name.lexeme, value=value)
+        expr = self.expression()
+        # Trailing ';' is optional at statement level; consume if present.
+        if self.match(TokenKind.SEMICOLON):
+            pass
+        return ExprStmt(expr=expr)
+
+    def parse_mod_item(self) -> ModItem:
+        """Parse `mod name { item* }`."""
+        name_token = self.consume(TokenKind.IDENTIFIER, "Expect module name after 'mod'.")
+        self.consume(TokenKind.LEFT_BRACE, "Expect '{' after module name.")
+        items: List[Item] = []
+        while not self.check((TokenKind.RIGHT_BRACE,)) and not self.is_at_end():
+            items.append(self.parse_item())
+        self.consume(TokenKind.RIGHT_BRACE, "Expect '}' after module body.")
+        return ModItem(name=name_token.lexeme, items=items)
+
+    def parse_use_item(self) -> UseItem:
+        """Parse `use path::to::item [as alias];`."""
+        path: List[str] = []
+        first = self.consume(TokenKind.IDENTIFIER, "Expect identifier after 'use'.")
+        path.append(first.lexeme)
+        while self.match(TokenKind.COLON):
+            if self.match(TokenKind.COLON):
+                pass  # allow '::' style
+            segment = self.consume(TokenKind.IDENTIFIER, "Expect path segment.")
+            path.append(segment.lexeme)
+        alias: Optional[str] = None
+        if self.match(TokenKind.AS):
+            alias_token = self.consume(TokenKind.IDENTIFIER, "Expect alias name after 'as'.")
+            alias = alias_token.lexeme
+        self.consume(TokenKind.SEMICOLON, "Expect ';' after 'use' declaration.")
+        return UseItem(path=path, alias=alias)
+
     def parse(self) -> Expr:
-        """Parse the main expression."""
+        """Parse the main expression (backward-compatible single-expression entry)."""
         return self.expression()
 
     def expression(self) -> Expr:
@@ -616,10 +719,78 @@ class Interpreter:
 
     def __init__(self):
         self.environment = Environment()
+        self.modules: Dict[str, Environment] = {}
 
-    def interpret(self, expr: Expr) -> Value:
-        """Interpret the AST and return a value."""
-        return self.evaluate(expr)
+    def interpret_program(self, program: Program) -> Value:
+        """Interpret a full program: evaluate items in order."""
+        last: Value = NilValue()
+        for item in program.items:
+            if item.stmt is not None:
+                last = self._eval_stmt(item.stmt)
+            elif item.mod is not None:
+                last = self._eval_mod(item.mod)
+            elif item.use is not None:
+                self._eval_use(item.use)
+        return last
+
+    def _eval_stmt(self, stmt: Stmt) -> Value:
+        """Evaluate a statement."""
+        if isinstance(stmt, LetStmt):
+            value = self.evaluate(stmt.value)
+            self.environment.define(stmt.name, value)
+            return value
+        if isinstance(stmt, ExprStmt):
+            return self.evaluate(stmt.expr)
+        return NilValue()
+
+    def _eval_mod(self, mod: ModItem) -> Value:
+        """Evaluate a module item: create a child environment and evaluate its body."""
+        child_env = Environment(outer=self.environment)
+        # Register the module so 'use' can resolve its exported items.
+        self.modules[mod.name] = child_env
+        previous = self.environment
+        self.environment = child_env
+        last: Value = NilValue()
+        for item in mod.items:
+            if item.stmt is not None:
+                last = self._eval_stmt(item.stmt)
+            elif item.mod is not None:
+                last = self._eval_mod(item.mod)
+            elif item.use is not None:
+                self._eval_use(item.use)
+        self.environment = previous
+        return last
+
+    def _eval_use(self, use: UseItem) -> None:
+        """Evaluate a `use` item: bind an alias to a resolved path."""
+        target = self._resolve_path(use.path)
+        alias = use.alias or use.path[-1]
+        self.environment.define(alias, target)
+
+    def _resolve_path(self, path: List[str]) -> Value:
+        """Resolve a `::`-separated path to a value.
+
+        Phase 1: only single-segment module references are supported
+        (e.g. `use mod::item` resolves `item` inside `mod`). Deeper
+        member access is intentionally unsupported until modules can
+        hold first-class values.
+        """
+        if len(path) == 1:
+            name = path[0]
+            if name in self.modules:
+                return self.modules[name].values.get(name, NilValue())
+            if name in self.environment.values:
+                return self.environment.values[name]
+            raise Exception(f"Undefined name '{name}'")
+        # Multi-segment path: first segment must be a module.
+        mod_name = path[0]
+        if mod_name not in self.modules:
+            raise Exception(f"Undefined module '{mod_name}'")
+        mod_env = self.modules[mod_name]
+        member = path[1]
+        if member in mod_env.values:
+            return mod_env.values[member]
+        raise Exception(f"Undefined item '{member}' in module '{mod_name}'")
 
     def evaluate(self, expr: Expr) -> Value:
         if isinstance(expr, Literal):
@@ -862,11 +1033,11 @@ def run(source: str) -> Any:
 
     # Parse
     parser = Parser(tokens)
-    expr = parser.parse()
+    program = parser.parse_program()
 
     # Interpret
     interpreter = Interpreter()
-    value = interpreter.interpret(expr)
+    value = interpreter.interpret_program(program)
 
     return value
 

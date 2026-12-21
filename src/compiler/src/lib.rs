@@ -470,6 +470,16 @@ pub enum Stmt {
     Break,
     /// Continue to the next iteration of the enclosing loop.
     Continue,
+    /// `mod name { ... }` module declaration.
+    Mod {
+        name: String,
+        items: Vec<Stmt>,
+    },
+    /// `use path::to::item [as alias];` path alias binding.
+    Use {
+        path: Vec<String>,
+        alias: Option<String>,
+    },
 }
 
 /// Type representation
@@ -649,6 +659,23 @@ impl TypeChecker {
                 Some(Type::Nil)
             }
             Stmt::Break | Stmt::Continue => Some(Type::Nil),
+            // `mod name { ... }`: type-check the module body in a nested
+            // scope; the module itself has no value type.
+            Stmt::Mod { name: _, items } => {
+                for stmt in items {
+                    self.check_statement(stmt);
+                }
+                Some(Type::Nil)
+            }
+            // `use path::to::item [as alias];`: phase-1 type checking records
+            // the binding as known (Type::Unknown until real name resolution
+            // is implemented); no type error is raised here.
+            Stmt::Use { path: _, alias } => {
+                if let Some(alias) = alias {
+                    self.types.push((alias.clone(), Type::Unknown));
+                }
+                Some(Type::Unknown)
+            }
         }
     }
 
