@@ -6,6 +6,8 @@
 //! `omni-compile`.
 
 use serde::Deserialize;
+use sha2::Digest;
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,6 +53,16 @@ pub enum Dependency {
         #[serde(default)]
         registry: Option<String>,
     },
+}
+
+impl Dependency {
+    /// The declared path, if any.
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Dependency::Detailed { path: Some(p), .. } => Some(p.as_str()),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -234,6 +246,250 @@ pub fn artifact_path(cache_dir: &Path, name: &str) -> PathBuf {
     cache_dir.join(format!("{name}.o"))
 }
 
+/// Locked dependency entry recorded in `omni.pkg-lock`.
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+pub struct LockedDep {
+    pub version: String,
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checksum: Option<String>,
+}
+
+/// `omni.pkg-lock` file: pinned dependency versions and checksums for
+/// reproducible builds (Phase 3 foundation).
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
+pub struct LockFile {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dependencies: BTreeMap<String, LockedDep>,
+}
+
+/// Parse a simple semver version string into (major, minor, patch).
+fn parse_semver(version: &str) -> PackageResult<(u64, u64, u64)> {
+    let parts: Vec<&str> = version.trim().split('.').collect();
+    if parts.len() != 3 {
+        return Err(PackageError {
+            message: format!("invalid semver version: {version}"),
+        });
+    }
+    let major = parts[0].parse::<u64>().map_err(|e| PackageError {
+        message: format!("invalid semver major in {version}: {e}"),
+    })?;
+    let minor = parts[1].parse::<u64>().map_err(|e| PackageError {
+        message: format!("invalid semver minor in {version}: {e}"),
+    })?;
+    let patch = parts[2].parse::<u64>().map_err(|e| PackageError {
+        message: format!("invalid semver patch in {version}: {e}"),
+    })?;
+    Ok((major, minor, patch))
+}
+
+/// Check whether `candidate` satisfies the semver constraint `req`.
+/// Supports exact versions, caret (`^1.2.3`), tilde (`~1.2.3`), and ranges
+/// (`>=1.0.0 <2.0.0`).
+pub fn version_satisfies(req: &str, candidate: &str) -> PackageResult<bool> {
+    let (c_maj, c_min, c_pat) = parse_semver(candidate)?;
+
+    // Split requirement into whitespace-separated clauses.
+    let clauses: Vec<&str> = req.split_whitespace().collect();
+    if clauses.is_empty() {
+        return Err(PackageError {
+            message: format!("empty version requirement: {req}"),
+        });
+    }
+
+    for clause in clauses {
+        let clause = clause.trim();
+        if clause.is_empty() {
+            continue;
+        }
+
+        if clause == "*" {
+            continue;
+        }
+
+        let (op, ver) = if let Some(rest) = clause.strip_prefix(">=") {
+            (">=", rest)
+        } else if let Some(rest) = clause.strip_prefix("<=") {
+            ("<=", rest)
+        } else if let Some(rest) = clause.strip_prefix(">") {
+            (">", rest)
+        } else if let Some(rest) = clause.strip_prefix("<") {
+            ("<", rest)
+        } else if let Some(rest) = clause.strip_prefix('=') {
+            ("=", rest)
+        } else if let Some(rest) = clause.strip_prefix('^') {
+            ("^", rest)
+        } else if let Some(rest) = clause.strip_prefix('~') {
+            ("~", rest)
+        } else {
+            ("=", clause)
+        };
+
+        let (r_maj, r_min, r_pat) = parse_semver(ver)?;
+        let ok = match op {
+            "=" => (c_maj, c_min, c_pat) == (r_maj, r_min, r_pat),
+            ">" => (c_maj, c_min, c_pat) > (r_maj, r_min, r_pat),
+            "<" => (c_maj, c_min, c_pat) < (r_maj, r_min, r_pat),
+            ">=" => (c_maj, c_min, c_pat) >= (r_maj, r_min, r_pat),
+            "<=" => (c_maj, c_min, c_pat) <= (r_maj, r_min, r_pat),
+            "^" => {
+                // Compatible with: >= r, < next major (or next minor if major==0)
+                if r_maj > 0 {
+                    (c_maj, c_min, c_pat) >= (r_maj, r_min, r_pat) && c_maj == r_maj
+                } else if r_min > 0 {
+                    (c_maj, c_min, c_pat) >= (r_maj, r_min, r_pat)
+                        && c_maj == r_maj
+                        && c_min == r_min
+                } else {
+                    (c_maj, c_min, c_pat) == (r_maj, r_min, r_pat)
+                }
+            }
+            "~" => {
+                // Compatible with: >= r, < next minor
+                (c_maj, c_min, c_pat) >= (r_maj, r_min, r_pat) && c_maj == r_maj && c_min == r_min
+            }
+            _ => {
+                return Err(PackageError {
+                    message: format!("unknown version operator: {op}"),
+                })
+            }
+        };
+        if !ok {
+            return Ok(false);
+        }
+    }
+
+    Ok(true)
+}
+
+/// Compute a SHA-256 hex digest of a file's contents.
+pub fn file_checksum(path: &Path) -> PackageResult<String> {
+    use std::io::Read;
+    let mut file = fs::File::open(path).map_err(|e| PackageError {
+        message: format!("cannot open {path:?}: {e}"),
+    })?;
+    let mut hasher = sha2::Sha256::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| PackageError {
+            message: format!("cannot read {path:?}: {e}"),
+        })?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let result = hasher.finalize();
+    Ok(format!("{result:x}"))
+}
+
+/// Generate an `omni.pkg-lock` beside the manifest by resolving all
+/// dependencies and recording their versions and checksums. Returns the
+/// lock file path.
+pub fn generate_lockfile(manifest_path: &Path) -> PackageResult<PathBuf> {
+    let manifest = load_manifest(manifest_path)?;
+    let manifest_dir = manifest_path.parent().ok_or_else(|| PackageError {
+        message: format!("manifest {manifest_path:?} has no parent directory"),
+    })?;
+
+    let mut deps = BTreeMap::new();
+    for (name, dep) in &manifest.dependencies {
+        let version = match dep {
+            Dependency::Simple { version } => version.clone(),
+            Dependency::Detailed { version, .. } => {
+                version.clone().unwrap_or_else(|| "0.0.0".to_string())
+            }
+        };
+        let path = match dep {
+            Dependency::Detailed { path: Some(p), .. } => Some(p.clone()),
+            _ => None,
+        };
+
+        let mut checksum = None;
+        if let Some(p) = &path {
+            let dep_path = manifest_dir.join(p);
+            let manifest_candidate = dep_path.join("omni.toml");
+            if manifest_candidate.exists() {
+                checksum = Some(file_checksum(&manifest_candidate)?);
+            } else {
+                checksum = Some(file_checksum(&dep_path)?);
+            }
+        }
+
+        deps.insert(
+            name.clone(),
+            LockedDep {
+                version,
+                path,
+                checksum,
+            },
+        );
+    }
+
+    let lock = LockFile { dependencies: deps };
+    let lock_path = manifest_dir.join("omni.pkg-lock");
+    let text = toml::to_string_pretty(&lock).map_err(|e| PackageError {
+        message: format!("failed to serialize lockfile: {e}"),
+    })?;
+    fs::write(&lock_path, text).map_err(|e| PackageError {
+        message: format!("cannot write {lock_path:?}: {e}"),
+    })?;
+    Ok(lock_path)
+}
+
+/// Verify that an existing `omni.pkg-lock` still matches the manifest's
+/// declared dependencies (version constraints satisfied, checksums unchanged).
+pub fn verify_lockfile(manifest_path: &Path) -> PackageResult<bool> {
+    let manifest = load_manifest(manifest_path)?;
+    let manifest_dir = manifest_path.parent().ok_or_else(|| PackageError {
+        message: format!("manifest {manifest_path:?} has no parent directory"),
+    })?;
+    let lock_path = manifest_dir.join("omni.pkg-lock");
+
+    let lock_text = match fs::read_to_string(&lock_path) {
+        Ok(t) => t,
+        Err(_) => return Ok(false),
+    };
+    let lock: LockFile = toml::from_str(&lock_text).map_err(|e| PackageError {
+        message: format!("failed to parse {lock_path:?}: {e}"),
+    })?;
+
+    for (name, dep) in &manifest.dependencies {
+        let Some(locked) = lock.dependencies.get(name) else {
+            return Ok(false);
+        };
+
+        let req = match dep {
+            Dependency::Simple { version } => version.as_str(),
+            Dependency::Detailed { version, .. } => version.as_deref().unwrap_or("*"),
+        };
+        if req != "*" && !version_satisfies(req, &locked.version)? {
+            return Ok(false);
+        }
+
+        if let Some(p) = &dep.path() {
+            if locked.path.as_deref() != Some(*p) {
+                return Ok(false);
+            }
+            let dep_path = manifest_dir.join(p);
+            let manifest_candidate = dep_path.join("omni.toml");
+            let target = if manifest_candidate.exists() {
+                manifest_candidate
+            } else {
+                dep_path
+            };
+            if let Some(expected) = &locked.checksum {
+                let actual = file_checksum(&target)?;
+                if actual != *expected {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,6 +570,42 @@ mod tests {
                 .join("debug")
                 .join("dep_a.o")
         );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn test_version_satisfies() {
+        assert!(version_satisfies("1.2.3", "1.2.3").unwrap());
+        assert!(!version_satisfies("1.2.3", "1.2.4").unwrap());
+        assert!(version_satisfies("^1.2.3", "1.2.4").unwrap());
+        assert!(!version_satisfies("^1.2.3", "2.0.0").unwrap());
+        assert!(version_satisfies("~1.2.3", "1.2.4").unwrap());
+        assert!(!version_satisfies("~1.2.3", "1.3.0").unwrap());
+        assert!(version_satisfies(">=1.0.0 <2.0.0", "1.5.0").unwrap());
+        assert!(!version_satisfies(">=1.0.0 <2.0.0", "2.0.0").unwrap());
+        assert!(version_satisfies("*", "9.9.9").unwrap());
+    }
+
+    #[test]
+    fn test_generate_and_verify_lockfile() {
+        let root = std::env::temp_dir().join(format!("omni_pkg_test5_{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let manifest_path = write_manifest(&root, "root_pkg", "0.1.0", &[("dep_a", "./dep_a")]);
+        fs::create_dir_all(root.join("dep_a")).unwrap();
+        write_manifest(root.join("dep_a"), "dep_a", "0.1.0", &[]);
+
+        let lock_path = generate_lockfile(&manifest_path).unwrap();
+        assert_eq!(lock_path, root.join("omni.pkg-lock"));
+        assert!(verify_lockfile(&manifest_path).unwrap());
+
+        // Tamper: change version constraint so lock no longer matches.
+        fs::write(
+            &manifest_path,
+            "[package]\nname = \"root_pkg\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ndep_a = { path = \"./dep_a\", version = \"9.9.9\" }\n",
+        )
+        .unwrap();
+        assert!(!verify_lockfile(&manifest_path).unwrap());
+
         fs::remove_dir_all(&root).ok();
     }
 
