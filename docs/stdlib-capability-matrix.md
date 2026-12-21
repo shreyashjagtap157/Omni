@@ -19,8 +19,8 @@ Per goal §8 implementation integrity: stubs, placeholders, no-op implementation
 | `abs` | Mandatory | Yes (`omni_abs`) | `f64::from_bits(v).abs().to_bits()` | `test_differential_builtins` | End-to-end verified |
 | `min` | Mandatory | Yes (`omni_min`) | `f64::min` on bit patterns | `test_differential_builtins` | End-to-end verified |
 | `max` | Mandatory | Yes (`omni_max`) | `f64::max` on bit patterns | `test_differential_builtins` | End-to-end verified |
-| `int` | Implemented (literals) | Yes (inline codegen) | `f64` truncate→i64→f64 bits | `test_differential_builtins` | Deferred for non-literal args (needs runtime) |
-| `float` | Implemented (literals) | Yes (inline codegen) | i64→`f64` bits | `test_differential_builtins` | Deferred for non-literal args (needs runtime) |
+| `int` | Implemented | Yes (`omni_int`) | `f64` truncate→i64→f64 bits | `test_differential_builtins`, `test_differential_builtins_non_literal` | Literal args lowered inline; non-literal args use `omni_int` runtime |
+| `float` | Implemented | Yes (`omni_float`) | i64→`f64` bits (identity for f64 args) | `test_differential_builtins`, `test_differential_builtins_non_literal` | Literal args lowered inline; non-literal f64 args are identity (correct since all Omni numbers are f64) |
 | `len` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs string-length runtime |
 | `type` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs type-tag runtime |
 | `str` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs string-render runtime |
@@ -28,7 +28,7 @@ Per goal §8 implementation integrity: stubs, placeholders, no-op implementation
 
 ## Deferred rationale
 
-- `int`/`float`: The runtime stubs pass the i64 argument through unchanged. For f64 values this is a no-op, not a conversion. Real conversion requires interpreting f64 bit patterns.
+- `int`/`float`: Implemented — `int` truncates f64 bit patterns via `omni_int`; `float` is identity for f64 args (correct since all Omni numbers are f64). Literal args are lowered inline by codegen; non-literal args use the runtime functions (verified by `test_differential_builtins_non_literal`).
 - `len`/`type`/`str`: Stubs return 0 unconditionally — no real computation. Requires string representation and type-tag infrastructure in the calling convention.
 - `bool` printing: `omni_bool` computes correctly, but `print(true)` prints the i64 `1` bit pattern as an f64, not `"true"`. Requires type tags in the calling convention (see `DEC-2026-12-21-001`).
 

@@ -46,13 +46,24 @@ pub extern "C" fn omni_type(_v: i64) -> i64 {
     0
 }
 
-/// Convert a value to an i64 number (identity for i64 inputs).
+/// Convert a value to an i64 number.
+///
+/// The argument is an f64 bit pattern passed as i64 (Omni calling convention).
+/// Truncates toward zero to i64, then re-encodes as f64 bits, matching the
+/// interpreter's `int`. Identity is wrong here: an f64 bit pattern is not an
+/// i64 value.
 #[no_mangle]
 pub extern "C" fn omni_int(v: i64) -> i64 {
-    v
+    let f = f64::from_bits(v as u64);
+    (f.trunc() as i64 as f64).to_bits() as i64
 }
 
-/// Convert a value to an f64 number (bit pattern passed through as i64).
+/// Convert a value to an f64 number.
+///
+/// Non-literal arguments already hold f64 bit patterns (all Omni numbers are
+/// f64), so this is the identity. Integer/boolean inputs would need type tags
+/// to distinguish; they are deferred (see capability matrix). Literal args are
+/// lowered inline by codegen and never reach this stub.
 #[no_mangle]
 pub extern "C" fn omni_float(v: i64) -> i64 {
     v

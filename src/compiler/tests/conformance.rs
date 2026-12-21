@@ -295,6 +295,17 @@ fn test_differential_builtins() {
     // (returns 1/0 as f64 bits) is verified via compile-time conversion below.
 }
 
+// Differential tests: int/float on non-literal (variable) arguments exercise
+// the real runtime functions `omni_int`/`omni_float` (compile-time inline
+// conversion only applies to immediate literals).
+#[test]
+fn test_differential_builtins_non_literal() {
+    assert_compiler_matches_interpreter("let x = 3.7; print(int(x));");
+    assert_compiler_matches_interpreter("let x = 3; print(int(x));");
+    assert_compiler_matches_interpreter("let x = 3; print(float(x));");
+    assert_compiler_matches_interpreter("let x = 3.5; print(float(x));");
+}
+
 // Comparison differential tests are deferred: the compiler lowers comparison
 // results to i64 0/1 which `omni_print` treats as f64 bit patterns, so
 // `print(5 == 5)` would not match the interpreter's "true". Re-enable when
