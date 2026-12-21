@@ -19,8 +19,8 @@ Per goal §8 implementation integrity: stubs, placeholders, no-op implementation
 | `abs` | Mandatory | Yes (`omni_abs`) | `f64::from_bits(v).abs().to_bits()` | `test_differential_builtins` | End-to-end verified |
 | `min` | Mandatory | Yes (`omni_min`) | `f64::min` on bit patterns | `test_differential_builtins` | End-to-end verified |
 | `max` | Mandatory | Yes (`omni_max`) | `f64::max` on bit patterns | `test_differential_builtins` | End-to-end verified |
-| `int` | Deferred | No (stub: identity) | Returns argument unchanged | None | Needs real f64→i64 truncation |
-| `float` | Deferred | No (stub: identity) | Returns argument unchanged | None | Needs real i64→f64 conversion |
+| `int` | Implemented (literals) | Yes (inline codegen) | `f64` truncate→i64→f64 bits | `test_differential_builtins` | Deferred for non-literal args (needs runtime) |
+| `float` | Implemented (literals) | Yes (inline codegen) | i64→`f64` bits | `test_differential_builtins` | Deferred for non-literal args (needs runtime) |
 | `len` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs string-length runtime |
 | `type` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs type-tag runtime |
 | `str` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs string-render runtime |

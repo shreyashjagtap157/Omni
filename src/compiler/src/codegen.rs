@@ -471,6 +471,29 @@ fn emit_inst(
         Inst::JumpIfFalse { .. } => Ok(Value::Register(0)),
         Inst::JumpIfTrue { .. } => Ok(Value::Register(0)),
         Inst::Call { dst, func, args } => {
+            // Inline compile-time conversion for builtins applied to immediate
+            // literals, producing correct f64 bit-pattern results matching the
+            // interpreter without a runtime call. Non-literal arguments fall
+            // through to the runtime function (omni_int / omni_float /
+            // omni_bool), which are deferred pending type-tag support.
+            if matches!(func.as_str(), "omni_int" | "omni_float" | "omni_bool")
+                && args.iter().all(|a| matches!(a, Value::Immediate(_)))
+            {
+                let imm = match &args[0] {
+                    Value::Immediate(imm) => imm.clone(),
+                    _ => unreachable!(),
+                };
+                let result = match func.as_str() {
+                    "omni_int" => imm_to_int_bits(&imm),
+                    "omni_float" => imm_to_f64_bits(&imm),
+                    "omni_bool" => imm_to_bool_bits(&imm),
+                    _ => unreachable!(),
+                };
+                let val = builder.ins().iconst(types::I64, result);
+                store_var(builder, declared, defined, dst, val);
+                return Ok(dst.clone());
+            }
+
             let mut arg_vals = Vec::new();
             for a in args {
                 arg_vals.push(value_to_crane(builder, declared, defined, a)?);
@@ -535,6 +558,98 @@ fn imm_to_crane(builder: &mut FunctionBuilder, imm: &Immediate) -> CodegenResult
         Immediate::Bool(b) => Ok(builder.ins().iconst(types::I64, if *b { 1 } else { 0 })),
         Immediate::Label(_) => Ok(builder.ins().iconst(types::I64, 0)),
         Immediate::Offset(o) => Ok(builder.ins().iconst(types::I64, *o as i64)),
+    }
+}
+
+/// Compile-time `int()` conversion for an immediate argument: f64 truncates
+/// toward zero to i64, then the result is re-encoded as an f64 bit pattern
+/// (the Omni convention: `int` returns a number, passed as i64 bits).
+/// Returns the i64 bit-pattern result (matching the interpreter's `int`).
+fn imm_to_int_bits(imm: &Immediate) -> i64 {
+    let f: f64 = match imm {
+        Immediate::F64(n) => *n,
+        Immediate::F32(n) => *n as f64,
+        Immediate::I64(n) => *n as f64,
+        Immediate::I32(n) => *n as f64,
+        Immediate::Bool(b) => {
+            if *b {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        Immediate::Label(_) => 0.0,
+        Immediate::Offset(o) => *o as f64,
+    };
+    (f as i64 as f64).to_bits() as i64
+}
+
+/// Compile-time `float()` conversion for an immediate argument: i64/f32
+/// convert to f64 bit patterns; f64 immediates pass through their bit pattern.
+/// Returns the i64 bit-pattern result (matching the interpreter's `float`).
+fn imm_to_f64_bits(imm: &Immediate) -> i64 {
+    match imm {
+        Immediate::F64(n) => n.to_bits() as i64,
+        Immediate::F32(n) => (*n as f64).to_bits() as i64,
+        Immediate::I64(n) => (*n as f64).to_bits() as i64,
+        Immediate::I32(n) => (*n as f64).to_bits() as i64,
+        Immediate::Bool(b) => {
+            let f: f64 = if *b { 1.0 } else { 0.0 };
+            f.to_bits() as i64
+        }
+        Immediate::Label(_) => 0,
+        Immediate::Offset(o) => (*o as f64).to_bits() as i64,
+    }
+}
+
+/// Compile-time `bool()` conversion for an immediate argument: truthiness of
+/// i64/f64, boolean passed through. Returns 1 or 0 as i64 (matching the
+/// interpreter's `bool`).
+fn imm_to_bool_bits(imm: &Immediate) -> i64 {
+    match imm {
+        Immediate::F64(n) => {
+            if *n != 0.0 {
+                1
+            } else {
+                0
+            }
+        }
+        Immediate::F32(n) => {
+            if *n != 0.0 {
+                1
+            } else {
+                0
+            }
+        }
+        Immediate::I64(n) => {
+            if *n != 0 {
+                1
+            } else {
+                0
+            }
+        }
+        Immediate::I32(n) => {
+            if *n != 0 {
+                1
+            } else {
+                0
+            }
+        }
+        Immediate::Bool(b) => {
+            if *b {
+                1
+            } else {
+                0
+            }
+        }
+        Immediate::Label(_) => 0,
+        Immediate::Offset(o) => {
+            if *o != 0 {
+                1
+            } else {
+                0
+            }
+        }
     }
 }
 
