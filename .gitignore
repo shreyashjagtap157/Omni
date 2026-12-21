@@ -1,0 +1,24 @@
+# Rust build artifacts
+target/
+src/compiler/target/
+
+# Compiler-generated object files and executables
+*.o
+*.obj
+*.exe
+*.pdb
+*.rlib
+*.d
+
+# Cargo lockfile (optional; uncomment to commit)
+# Cargo.lock
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
