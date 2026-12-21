@@ -7,7 +7,9 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{self, Command};
+use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
+use target_lexicon::Triple;
 
 static LINK_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -17,7 +19,12 @@ static LINK_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// module symbol (true for the main program, false for dependencies whose
 /// `omni_main` must not collide at link time). `profile` enables MIR
 /// instrumentation so the object imports `__omni_profile_block`.
-fn compile_to_object(source: &str, export_main: bool, profile: bool) -> Vec<u8> {
+fn compile_to_object(
+    source: &str,
+    export_main: bool,
+    profile: bool,
+    target: Option<Triple>,
+) -> Vec<u8> {
     let mut lexer = omni_compiler::Lexer::new(source.to_string());
     let tokens = lexer.lex();
 
@@ -51,7 +58,11 @@ fn compile_to_object(source: &str, export_main: bool, profile: bool) -> Vec<u8> 
         omni_compiler::profiling::instrument(&mut module);
     }
 
-    let cg = omni_compiler::codegen::Codegen::new().unwrap_or_else(|e| {
+    let cg = match target {
+        Some(triple) => omni_compiler::codegen::Codegen::new_for_target(triple),
+        None => omni_compiler::codegen::Codegen::new(),
+    }
+    .unwrap_or_else(|e| {
         eprintln!("error: codegen init failed: {:?}", e);
         process::exit(1);
     });
@@ -77,6 +88,7 @@ fn main() {
     let mut profile = false;
     let mut run = false;
     let mut pkg_manifest: Option<PathBuf> = None;
+    let mut target: Option<Triple> = None;
     let mut input_path = None;
     let mut output_path = None;
     let mut args_iter = args[1..].iter().peekable();
@@ -84,6 +96,16 @@ fn main() {
         match arg.as_str() {
             "--profile" => profile = true,
             "--run" => run = true,
+            "--target" => {
+                let next = args_iter.next().unwrap_or_else(|| {
+                    eprintln!("error: --target requires a target triple");
+                    process::exit(1);
+                });
+                target = Some(Triple::from_str(next).unwrap_or_else(|e| {
+                    eprintln!("error: invalid target triple {next:?}: {e}");
+                    process::exit(1);
+                }));
+            }
             "--pkg" => {
                 pkg_manifest = args_iter
                     .next()
@@ -152,7 +174,7 @@ fn main() {
     });
 
     // Lex
-    let mut lexer = omni_compiler::Lexer::new(source);
+    let mut lexer = omni_compiler::Lexer::new(source.clone());
     let tokens = lexer.lex();
 
     // Parse
@@ -190,19 +212,7 @@ fn main() {
     }
 
     // Codegen -> object file
-    let cg = omni_compiler::codegen::Codegen::new().unwrap_or_else(|e| {
-        eprintln!("error: codegen init failed: {:?}", e);
-        process::exit(1);
-    });
-    let product = cg.compile_module(&module, true).unwrap_or_else(|e| {
-        eprintln!("error: codegen failed: {:?}", e);
-        process::exit(1);
-    });
-
-    let bytes = product.emit().unwrap_or_else(|e| {
-        eprintln!("error: object emission failed: {e}");
-        process::exit(1);
-    });
+    let bytes = compile_to_object(&source, true, profile, target);
     fs::write(&output_path, &bytes).unwrap_or_else(|e| {
         eprintln!("error: cannot write {output_path}: {e}");
         process::exit(1);
@@ -257,7 +267,7 @@ fn main() {
                 eprintln!("error: cannot read dep main {dep_main:?}: {e}");
                 process::exit(1);
             });
-            let dep_bytes = compile_to_object(&dep_source, false, false);
+            let dep_bytes = compile_to_object(&dep_source, false, false, None);
             fs::write(&dep_obj, &dep_bytes).unwrap_or_else(|e| {
                 eprintln!("error: cannot write dep object {dep_obj:?}: {e}");
                 process::exit(1);

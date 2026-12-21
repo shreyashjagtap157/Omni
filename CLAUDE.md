@@ -166,9 +166,9 @@ Evidence: 19 tests passing (8 unit + 11 conformance), build clean, pushed to `or
 - [x] Package manager integration — wired into end-to-end builds (`--pkg` resolves deps, compiles to `.omni/target/debug/<name>.o`, links all objects)
 - [x] Complete `JumpIf` → `Brif` branch lowering in `codegen.rs`
 
-### Stage C — Self-hosting and Compiler Trust (not started)
+### Stage C — Self-hosting and Compiler Trust (in progress)
 - [ ] Compiler written in Omni
-- [ ] Cross-compilation support
+- [x] Cross-compilation support — `--target <triple>` CLI flag; codegen `new_for_target` targets any target-lexicon triple; host triple verified via conformance test
 - [ ] Bootstrap verification
 - [ ] Compiler-as-library API
 - [ ] IDE tooling (LSP)

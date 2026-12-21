@@ -33,15 +33,15 @@ pub struct Codegen {
 }
 
 impl Codegen {
-    pub fn new() -> CodegenResult<Self> {
-        let triple = Triple::host();
-        let isa_builder = cranelift_codegen::isa::lookup(triple).map_err(|e| CodegenError {
-            message: format!("no host ISA available: {e}"),
-        })?;
+    pub fn new_for_target(triple: Triple) -> CodegenResult<Self> {
+        let isa_builder =
+            cranelift_codegen::isa::lookup(triple.clone()).map_err(|e| CodegenError {
+                message: format!("no ISA available for target {triple}: {e}"),
+            })?;
         let isa = isa_builder
             .finish(settings::Flags::new(settings::builder()))
             .map_err(|e| CodegenError {
-                message: format!("failed to finish ISA: {e}"),
+                message: format!("failed to finish ISA for target {triple}: {e}"),
             })?;
 
         let obj_builder = ObjectBuilder::new(
@@ -50,12 +50,17 @@ impl Codegen {
             Box::new(cranelift_module::default_libcall_names()),
         )
         .map_err(|e| CodegenError {
-            message: format!("failed to create object builder: {e}"),
+            message: format!("failed to create object builder for target {triple}: {e}"),
         })?;
 
         let module = ObjectModule::new(obj_builder);
 
         Ok(Codegen { module })
+    }
+
+    /// Compile for the host target using `Triple::host()`.
+    pub fn new() -> CodegenResult<Self> {
+        Self::new_for_target(Triple::host())
     }
 
     /// Compile a MIR module to an in-memory object file buffer.

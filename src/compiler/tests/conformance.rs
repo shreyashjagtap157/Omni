@@ -342,6 +342,37 @@ fn test_mod_isolated_scope() {
     assert_eq!(run_interpreter(r#"mod m { let hidden = 1; } 7"#), "7.0");
 }
 
+/// Cross-compilation (Stage C): `--target <triple>` compiles to a valid object
+/// file for the requested target. The host triple is always available, so this
+/// test verifies the target-triple codegen path end-to-end without depending on
+/// which non-host ISAs Cranelift has compiled in.
+#[test]
+fn test_cross_compile_host_target() {
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp_source = env::temp_dir().join(format!("omni_cc_host_target_{n}.omni"));
+    let temp_out = env::temp_dir().join(format!("omni_cc_host_target_{n}.o"));
+    fs::write(&temp_source, "42;").expect("write temp source file");
+
+    let host_triple = target_lexicon::Triple::host().to_string();
+    let output = Command::new(compiler_path())
+        .arg(&temp_source)
+        .arg(&temp_out)
+        .arg("--target")
+        .arg(&host_triple)
+        .output()
+        .expect("failed to execute compiler");
+    assert!(
+        output.status.success(),
+        "compiler failed for --target {host_triple}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(temp_out.exists(), "expected object file at {temp_out:?}");
+    assert!(temp_out.metadata().unwrap().len() > 0, "empty object file");
+
+    fs::remove_file(&temp_out).ok();
+    fs::remove_file(&temp_source).ok();
+}
+
 /// End-to-end package manager wiring: `omni-compile --pkg <manifest>` resolves
 /// local path dependencies transitively, compiles each to a cached `.o`, links
 /// all objects together, and runs the resulting executable. The interpreter

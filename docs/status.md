@@ -60,9 +60,9 @@ None - all tasks proceeding.
 - [x] Package manager integration — Phase 2 + Phase 3 foundation wired into end-to-end builds: `omni-compile --pkg` resolves deps transitively, compiles each to `.omni/target/debug/<name>.o`, and links all objects with the main object and runtime (DEC-2026-12-20-003).
 - [x] Complete `JumpIf` → `Brif` branch lowering in `codegen.rs`
 
-## Stage C: Self-hosting and Compiler Trust (Not Started)
+## Stage C: Self-hosting and Compiler Trust (In Progress)
 - [ ] Compiler written in Omni
-- [ ] Cross-compilation support
+- [x] Cross-compilation support — `--target <triple>` CLI flag; codegen `new_for_target` wires Cranelift ISA lookup and object emission to any target-lexicon triple; host triple verified end-to-end via conformance test
 - [ ] Bootstrap verification
 - [ ] Compiler-as-library API
 - [ ] IDE tooling (LSP)
