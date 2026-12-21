@@ -64,5 +64,5 @@ None - all tasks proceeding.
 - [ ] Compiler written in Omni
 - [x] Cross-compilation support — `--target <triple>` CLI flag; codegen `new_for_target` wires Cranelift ISA lookup and object emission to any target-lexicon triple; host triple verified end-to-end via conformance test
 - [ ] Bootstrap verification
-- [ ] Compiler-as-library API
+- [x] Compiler-as-library API — public `omni_compiler::compile(source, target, export_main)` runs the full pipeline lex→parse→type check→MIR→optimize→codegen→emit and returns object bytes
 - [ ] IDE tooling (LSP)

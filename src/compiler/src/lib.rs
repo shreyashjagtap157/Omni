@@ -11,6 +11,70 @@ pub mod package;
 pub mod parser;
 pub mod profiling;
 
+use target_lexicon::Triple;
+
+/// Error type for the compiler-as-library API.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompilerError {
+    pub message: String,
+}
+
+/// Result type for the compiler-as-library API.
+pub type CompilerResult<T> = Result<T, CompilerError>;
+
+impl From<codegen::CodegenError> for CompilerError {
+    fn from(e: codegen::CodegenError) -> Self {
+        CompilerError {
+            message: format!("codegen: {}", e.message),
+        }
+    }
+}
+
+/// Compile an Omni source string to object file bytes using the full
+/// pipeline (lex → parse → type check → MIR → optimize → codegen → emit).
+///
+/// `target` selects the target triple; `None` compiles for the host.
+/// `export_main` controls whether `omni_main` is emitted as an exported
+/// module symbol (true for the main program, false for library/dependency
+/// objects linked together).
+pub fn compile(source: &str, target: Option<Triple>, export_main: bool) -> CompilerResult<Vec<u8>> {
+    let mut lexer = Lexer::new(source.to_string());
+    let tokens = lexer.lex();
+
+    let mut parser = parser::Parser::new(tokens);
+    let stmts = parser.parse_program().map_err(|e| CompilerError {
+        message: format!("parse: {e}"),
+    })?;
+
+    let mut tc = TypeChecker::new();
+    for stmt in &stmts {
+        tc.check_statement(stmt);
+    }
+    if tc.has_errors() {
+        return Err(CompilerError {
+            message: format!("type errors: {:?}", tc.errors()),
+        });
+    }
+
+    let builder = mir::MirBuilder::new();
+    let mut module = builder.build(&stmts).map_err(|e| CompilerError {
+        message: format!("MIR lowering: {e}"),
+    })?;
+
+    mir::optimize(&mut module).map_err(|e| CompilerError {
+        message: format!("optimize: {e}"),
+    })?;
+
+    let cg = match target {
+        Some(triple) => codegen::Codegen::new_for_target(triple),
+        None => codegen::Codegen::new(),
+    }?;
+    let product = cg.compile_module(&module, export_main)?;
+    product.emit().map_err(|e| CompilerError {
+        message: format!("object emission: {e}"),
+    })
+}
+
 /// Language tokens
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
@@ -935,5 +999,24 @@ mod tests {
         // Test number literal
         let expr = Expr::Number(42.0);
         assert_eq!(tc.check_expr(&expr), Type::F64);
+    }
+
+    #[test]
+    fn test_compile_library_api_host() {
+        let bytes = compile("42;", None, true).expect("host compile should succeed");
+        assert!(!bytes.is_empty());
+    }
+
+    #[test]
+    fn test_compile_library_api_no_export() {
+        let bytes = compile("42;", None, false).expect("library compile should succeed");
+        assert!(!bytes.is_empty());
+    }
+
+    #[test]
+    fn test_compile_library_api_rejects_type_error() {
+        // string + number is a type mismatch: left isn't numeric.
+        let result = compile("\"hello\" + 42;", None, true);
+        assert!(result.is_err());
     }
 }
