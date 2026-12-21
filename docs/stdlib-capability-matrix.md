@@ -1,0 +1,45 @@
+# Omni Standard Library Capability Matrix
+
+**Stage:** Stage B — Production Platform  
+**Status:** Draft (baseline for the Production Release Profile)  
+**Owner:** Project owner / Compiler engineer  
+**Source of truth:** `src/compiler/src/mir.rs` (MIR lowering), `src/runtime/runtime.rs` (runtime), `src/compiler/tests/conformance.rs` (differential tests)
+
+## Conventions
+
+Dispositions (per goal §7): Mandatory / Optional / Experimental / Deferred / Excluded.
+
+Per goal §8 implementation integrity: stubs, placeholders, no-op implementations, and hard-coded results must never be represented as functional capabilities. A capability is "Implemented" only when it has real lowering + real runtime behavior verified by differential conformance tests against the Python reference interpreter.
+
+## Capability matrix
+
+| Capability | Disposition | Implemented in compiler | Runtime behavior | Differential test | Notes |
+|---|---|---|---|---|---|
+| `print` | Mandatory | Yes (`omni_print`) | Prints f64 bit patterns matching Python `str(float)` | `test_differential_print` | Whole numbers show `.0` |
+| `abs` | Mandatory | Yes (`omni_abs`) | `f64::from_bits(v).abs().to_bits()` | `test_differential_builtins` | End-to-end verified |
+| `min` | Mandatory | Yes (`omni_min`) | `f64::min` on bit patterns | `test_differential_builtins` | End-to-end verified |
+| `max` | Mandatory | Yes (`omni_max`) | `f64::max` on bit patterns | `test_differential_builtins` | End-to-end verified |
+| `int` | Deferred | No (stub: identity) | Returns argument unchanged | None | Needs real f64→i64 truncation |
+| `float` | Deferred | No (stub: identity) | Returns argument unchanged | None | Needs real i64→f64 conversion |
+| `len` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs string-length runtime |
+| `type` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs type-tag runtime |
+| `str` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs string-render runtime |
+| `bool` | Deferred | Partial (`omni_bool` works) | `v != 0 ? 1 : 0` | None | Printing bool requires type tags |
+
+## Deferred rationale
+
+- `int`/`float`: The runtime stubs pass the i64 argument through unchanged. For f64 values this is a no-op, not a conversion. Real conversion requires interpreting f64 bit patterns.
+- `len`/`type`/`str`: Stubs return 0 unconditionally — no real computation. Requires string representation and type-tag infrastructure in the calling convention.
+- `bool` printing: `omni_bool` computes correctly, but `print(true)` prints the i64 `1` bit pattern as an f64, not `"true"`. Requires type tags in the calling convention (see `DEC-2026-12-21-001`).
+
+## Verification evidence
+
+- `cargo test --test conformance`: differential tests for `print`, `abs`, `min`, `max` pass against `src/interpreter/interpret.py`
+- Interpreter-only tests cover `len`, `type`, `int`, `float`, `str`, `bool` semantics (no compiler counterpart yet)
+
+## Next actions
+
+1. Implement real runtime for `int`/`float` (f64↔i64 conversion on bit patterns).
+2. Implement `len`/`type`/`str` with string representation + type tags.
+3. Add type tags to the calling convention so `print(bool)`/`print(string)` match the interpreter.
+4. Add differential conformance tests for each once implemented; move disposition to Implemented.

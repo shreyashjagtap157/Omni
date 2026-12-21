@@ -272,6 +272,19 @@ fn test_differential_arithmetic() {
     assert_compiler_matches_interpreter("print(15 / 3);");
 }
 
+#[test]
+fn test_differential_builtins() {
+    // These builtins convert f64 bit patterns properly at runtime, so they
+    // match the interpreter end-to-end. int/float/len/type/str are stubs
+    // (identity/0) and are intentionally NOT tested here; they require real
+    // runtime implementations before differential coverage.
+    assert_compiler_matches_interpreter("print(abs(-5));");
+    assert_compiler_matches_interpreter("print(abs(3));");
+    assert_compiler_matches_interpreter("print(abs(-3.5));");
+    assert_compiler_matches_interpreter("print(min(3, 7));");
+    assert_compiler_matches_interpreter("print(max(3, 7));");
+}
+
 // Comparison differential tests are deferred: the compiler lowers comparison
 // results to i64 0/1 which `omni_print` treats as f64 bit patterns, so
 // `print(5 == 5)` would not match the interpreter's "true". Re-enable when
