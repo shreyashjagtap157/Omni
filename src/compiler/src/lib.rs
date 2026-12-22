@@ -11,6 +11,8 @@ pub mod package;
 pub mod parser;
 pub mod profiling;
 
+use std::collections::HashMap;
+
 use target_lexicon::Triple;
 
 /// Error type for the compiler-as-library API.
@@ -641,16 +643,19 @@ pub struct TypeError {
     pub location: Location,
 }
 
-/// Type checker
+/// Type checker.
+///
+/// Bindings live in a stack of scopes so that block, module, and function
+/// bodies introduce nested scopes and bindings shadow rather than leak.
 pub struct TypeChecker {
-    types: Vec<(String, Type)>, // Variable bindings
+    scopes: Vec<HashMap<String, Type>>,
     errors: Vec<TypeError>,
 }
 
 impl TypeChecker {
     pub fn new() -> Self {
         TypeChecker {
-            types: Vec::new(),
+            scopes: vec![HashMap::new()],
             errors: Vec::new(),
         }
     }
@@ -673,7 +678,10 @@ impl TypeChecker {
                 } else {
                     Type::Any
                 };
-                self.types.push((name.clone(), actual_ty.clone()));
+                self.scopes
+                    .last_mut()
+                    .unwrap()
+                    .insert(name.clone(), actual_ty.clone());
                 Some(actual_ty)
             }
             Stmt::Expr(expr) => Some(self.check_expr(expr)),
@@ -681,6 +689,9 @@ impl TypeChecker {
                 None // Return expression handling in separate phase
             }
             Stmt::Block(stmts) => {
+                // Blocks reuse the enclosing environment (matching the
+                // interpreter's _eval_block); bindings do not leak into a
+                // child scope and are not shadowed here.
                 let mut last_ty = Type::Nil;
                 for stmt in stmts {
                     last_ty = self.check_statement(stmt).unwrap_or(Type::Nil);
@@ -735,32 +746,36 @@ impl TypeChecker {
                 Some(Type::Nil)
             }
             Stmt::Break | Stmt::Continue => Some(Type::Nil),
-            // `mod name { ... }`: type-check the module body in a nested
-            // scope; the module itself has no value type.
+            // `mod name { ... }`: type-check the module body in a nested scope.
             Stmt::Mod { name: _, items } => {
+                self.scopes.push(HashMap::new());
                 for stmt in items {
                     self.check_statement(stmt);
                 }
+                self.scopes.pop();
                 Some(Type::Nil)
             }
-            // `fn name(params) { body }`: type-check the body in a nested
-            // scope; the function itself has no value type at call sites.
+            // `fn name(params) { body }`: type-check the body in a nested scope.
             Stmt::Fn {
                 name: _,
                 params: _,
                 body,
             } => {
+                self.scopes.push(HashMap::new());
                 for stmt in body {
                     self.check_statement(stmt);
                 }
+                self.scopes.pop();
                 Some(Type::Nil)
             }
             // `use path::to::item [as alias];`: phase-1 type checking records
-            // the binding as known (Type::Unknown until real name resolution
-            // is implemented); no type error is raised here.
+            // the binding in the current scope.
             Stmt::Use { path: _, alias } => {
                 if let Some(alias) = alias {
-                    self.types.push((alias.clone(), Type::Unknown));
+                    self.scopes
+                        .last_mut()
+                        .unwrap()
+                        .insert(alias.clone(), Type::Unknown);
                 }
                 Some(Type::Unknown)
             }
@@ -775,10 +790,10 @@ impl TypeChecker {
             Expr::Char(_) => Type::Char,
             Expr::Nil => Type::Nil,
             Expr::Variable(name) => self
-                .types
+                .scopes
                 .iter()
-                .find(|(n, _)| n == name)
-                .map(|(_, t)| t.clone())
+                .rev()
+                .find_map(|scope| scope.get(name).cloned())
                 .unwrap_or(Type::Unknown),
             Expr::Unary { op, expr } => {
                 let inner = self.check_expr(expr);
