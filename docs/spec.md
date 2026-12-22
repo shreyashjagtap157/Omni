@@ -41,7 +41,7 @@ Item           ::= UseItem | StructItem | EnumItem | FnItem | ModItem | ConstIte
 UseItem        ::= "use" Path ";"
 StructItem     ::= "struct" Identifier Generics? "{" Field* "}"
 EnumItem       ::= "enum" Identifier Generics? "{" Variant ("," Variant)* "}"
-FnItem         ::= FunctionSignature
+FnItem         ::= "fn" Identifier "(" Binding* ")" ("->" Type)? Block
 ConstItem      ::= "const" Identifier ":" Type "=" Expr ";"
 ModItem        ::= "mod" Identifier "{" Item* "}"
 ```
@@ -51,10 +51,12 @@ ModItem        ::= "mod" Identifier "{" Item* "}"
 Expr           ::= ExprWithoutFinal ";"
 ExprNoSemicolon  ::= Block | MatchExpr | IfExpr | WhileExpr | ForExpr | Literal | Path | CallExpr | StructExpr | FieldAccess | MethodCall
 Block          ::= "{" Stmt* Expr? "}"
-Stmt           ::= LetStmt | ExprStmt | Item
+Stmt           ::= LetStmt | ExprStmt | Item | ReturnStmt
 LetStmt        ::= "let" Binding ";"
 Binding        ::= Identifier (":" Type)? ("=" Expr)?
+ReturnStmt     ::= "return" Expr? ";"
 ExprStmt       ::= Expr ";"
+CallExpr       ::= Identifier "(" Expr* ")"
 ```
 
 ### 3.3 Types
