@@ -577,10 +577,14 @@ fn value_to_crane(
 /// Tagged-value NaN-boxing scheme (matching the Python reference interpreter).
 ///
 /// Every Omni value is an i64 bit pattern:
-///   - numbers: raw f64 bits (tagged by NaN payload == 0)
-///   - bool:    0x7FF0_0000_0000_0001 (true) / 0x7FF0_0000_0000_0000 (false)
-///   - nil:     0x7FF0_0000_0000_0002
-///   - string:  deferred (returns 0 placeholder, see capability matrix)
+///   - numbers: raw f64 bits (NaN payload == 0, not in quiet-NaN space)
+///   - bool: 0x7FF0_0000_0000_0001 (true) / 0x7FF0_0000_0000_0000 (false)
+///   - nil: 0x7FF0_0000_0000_0002
+///   - string: TAG_STRING marker in low byte (0x03), length in bits 8-15 (actual,
+///     uncapped), packed ASCII chars big-endian in bits 16-47 (up to 4 chars).
+///     Bytes 6-7 keep the 0x7FF0 tag intact.
+///   - type-name sentinels ("number"/"string", 6 chars, exceed pack limit):
+///     produced as runtime sentinels in src/runtime/runtime.rs.
 ///
 /// Tags live in the quiet-NaN space so arithmetic bitcasts never collide with
 /// a real f64 bit pattern (real f64s never have this exponent + payload).
@@ -588,6 +592,25 @@ const TAG_NAN_PAYLOAD: u64 = 0x7FF0_0000_0000_0000;
 const TAG_BOOL_TRUE: u64 = TAG_NAN_PAYLOAD | 1;
 const TAG_BOOL_FALSE: u64 = TAG_NAN_PAYLOAD;
 const TAG_NIL: u64 = TAG_NAN_PAYLOAD | 2;
+const TAG_STRING: u64 = TAG_NAN_PAYLOAD | 3;
+/// Maximum number of ASCII characters that fit in a packed string value.
+const MAX_PACKED_CHARS: usize = 4;
+
+/// Pack a short string literal into a NaN-boxed i64 value for the calling
+/// convention. Stores the *actual* character count (uncapped) in bits 8-15 so
+/// `len` reports the true length even for strings longer than
+/// `MAX_PACKED_CHARS`; only the first `MAX_PACKED_CHARS` chars are packed into
+/// bits 16-47. Bytes 6-7 keep the `0x7FF0` tag intact so `is_packed_string`
+/// never collides with character data.
+fn pack_string(s: &str) -> u64 {
+    let bytes = s.as_bytes();
+    let len = bytes.len() as u64; // actual length, uncapped
+    let mut data: u64 = 0;
+    for (i, &b) in bytes.iter().take(MAX_PACKED_CHARS).enumerate() {
+        data |= (b as u64) << (16 + 8 * i);
+    }
+    TAG_STRING | (len << 8) | data
+}
 
 fn imm_to_crane(builder: &mut FunctionBuilder, imm: &Immediate) -> CodegenResult<ir::Value> {
     match imm {
@@ -604,6 +627,7 @@ fn imm_to_crane(builder: &mut FunctionBuilder, imm: &Immediate) -> CodegenResult
             },
         )),
         Immediate::Nil => Ok(builder.ins().iconst(types::I64, TAG_NIL as i64)),
+        Immediate::String(s) => Ok(builder.ins().iconst(types::I64, pack_string(s) as i64)),
         Immediate::Label(_) => Ok(builder.ins().iconst(types::I64, 0)),
         Immediate::Offset(o) => Ok(builder.ins().iconst(types::I64, *o as i64)),
     }
@@ -629,6 +653,7 @@ fn imm_to_int_bits(imm: &Immediate) -> i64 {
         Immediate::Nil => 0.0,
         Immediate::Label(_) => 0.0,
         Immediate::Offset(o) => *o as f64,
+        Immediate::String(_) => 0.0,
     };
     (f as i64 as f64).to_bits() as i64
 }
@@ -649,6 +674,7 @@ fn imm_to_f64_bits(imm: &Immediate) -> i64 {
         Immediate::Nil => 0,
         Immediate::Label(_) => 0,
         Immediate::Offset(o) => (*o as f64).to_bits() as i64,
+        Immediate::String(_) => 0,
     }
 }
 
@@ -701,6 +727,7 @@ fn imm_to_bool_bits(imm: &Immediate) -> i64 {
                 0
             }
         }
+        Immediate::String(_) => 0,
     }
 }
 

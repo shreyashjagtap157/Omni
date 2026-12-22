@@ -3,7 +3,7 @@
 A general-purpose programming language designed for safety-critical applications.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Status: Alpha](https://img.shields.io/badge/Stage-A--In%20Progress-blue)]()
+[![Status: Alpha](https://img.shields.io/badge/Stage-B--In%20Progress-blue)]()
 
 ## Overview
 
@@ -25,14 +25,24 @@ Omni/
 ├── LICENSE                   # MIT License (pending confirmation)
 ├── Cargo.toml                # Rust workspace configuration
 ├── src/
-│   ├── interpreter/          # Reference interpreter (Python)
-│   │   └── interpret.py
+│   ├── interpret.py          # Reference interpreter (Python)
+│   ├── runtime/
+│   │   └── runtime.rs        # Builtin runtime
 │   └── compiler/             # Native compiler (Rust)
+│       ├── Cargo.toml
 │       ├── src/
-│       │   ├── lib.rs        # Lexer, AST, Type Checker
-│       │   └── mir.rs        # Mid-level IR
+│       │   ├── lib.rs        # Lexer, AST, Type Checker, compile() API
+│       │   ├── mir.rs        # Mid-level IR + optimizer
+│       │   ├── lir.rs        # Low-level IR
+│       │   ├── codegen.rs    # Cranelift codegen + object emission
+│       │   ├── dwarf.rs      # DWARF debug sections
+│       │   ├── main.rs       # CLI entry point
+│       │   ├── parser.rs     # Parser
+│       │   ├── package.rs    # Package manifest/resolution
+│       │   └── profiling.rs  # MIR profiling instrumentation
 │       └── tests/
-│           └── conformance.rs
+│           ├── conformance.rs
+│           └── e2e.rs
 ├── docs/
 │   ├── spec.md               # Language specification
 │   ├── status.md             # Project status and milestones
@@ -41,8 +51,10 @@ Omni/
 │   ├── threat-model.md
 │   ├── tcb-inventory.md
 │   └── decisions/            # Decision records
-└── docs/tutorials/           # Tutorials (this directory)
+└── docs/tutorials/           # Tutorials
     ├── getting-started.md
+    ├── language-basics.md
+    └── compiler-development.md
     └── language-basics.md
 └── docs/api/                 # API reference (this directory)
     ├── compiler-api.md
@@ -51,7 +63,7 @@ Omni/
 
 ## Current Status
 
-**Stage**: Project Genesis - In Progress  
+**Stage**: Stage A Complete; Stage B In Progress  
 **Version**: 1.0.0-alpha  
 **Last Updated**: 2026-12-18
 
@@ -63,8 +75,8 @@ Omni/
 | Reference Interpreter | Complete | Python implementation passes conformance tests |
 | Compiler Framework | Complete | Rust implementation with lexer, parser, type checker |
 | MIR Implementation | Complete | Mid-level IR for code generation pipeline |
-| Code Generation | Pending | Cranelift integration in progress |
-| Standard Library | Planned | Not yet implemented |
+| Code Generation | Complete | Cranelift backend, object file emission, DWARF debug sections |
+| Standard Library | In Progress | print/abs/min/max/int/float/bool implemented; len/type/str deferred (stubs) |
 
 ### Completed Features
 
@@ -73,8 +85,10 @@ Omni/
 - AST representation with typed nodes
 - Type checker with error reporting
 - MIR (Mid-level IR) with three-address code
-- Conformance test suite
-- Cross-platform compatibility
+- Conformance/differential test suite (31 tests)
+- Cross-compilation (`--target`)
+- Package manager integration (`--pkg`)
+- Profiling support (`--profile`)
 
 ## Building the Interpreter
 
@@ -89,10 +103,10 @@ The reference interpreter is written in Python and provides specification-compli
 
 ```bash
 # Run a single source file
-python3 src/interpreter/interpret.py path/to/file.omni
+python3 src/interpret.py path/to/file.omni
 
 # Example
-python3 src/interpreter/interpret.py examples/hello.omni
+python3 src/interpret.py examples/hello.omni
 ```
 
 ### Interpreter Components
@@ -228,30 +242,29 @@ for i in 0..10 {
 
 ### Running Tests
 
+Compiler tests (Rust):
+
 ```bash
-# Interpreter tests (Python)
-python3 -m pytest src/interpreter/
-
-# Compiler tests (Rust)
 cargo test
-
-# Run all tests in parallel
-cargo test --workspace
 ```
+
+Interpreter tests: no pytest suite exists; run the interpreter directly with `python3 src/interpret.py <file>`.
 
 ### Code Structure
 
 The compiler is organized as a crate with clear separation:
 
 - **Lexer** (`src/compiler/src/lib.rs`): Token definitions and scanning
-- **Parser**: (to be implemented) AST construction
+- **Parser** (`src/compiler/src/parser.rs`): AST construction
 - **Type Checker** (`src/compiler/src/lib.rs`): Type inference and checking
 - **MIR** (`src/compiler/src/mir.rs`): Mid-level IR for optimization and codegen
+- **Codegen** (`src/compiler/src/codegen.rs`): Cranelift lowering and object emission
+- **Runtime** (`src/runtime/runtime.rs`): Builtin runtime functions
 
 ### Adding New Features
 
 1. Update `docs/spec.md` with language changes
-2. Implement in `src/interpreter/interpret.py` first
+2. Implement in `src/interpret.py` first
 3. Add conformance tests to `src/compiler/tests/conformance.rs`
 4. Implement in Rust compiler
 5. Add decision record to `docs/decisions/`
@@ -276,30 +289,33 @@ We welcome contributions! Please read our contributing guidelines:
 
 ## Roadmap
 
-### Stage A (Current) - Working Core
+### Stage A - Working Core
 
 - [x] Language specification
 - [x] Reference interpreter
 - [x] Compiler framework
 - [x] Type checker implementation
 - [x] MIR implementation
-- [ ] Cranelift backend integration
-- [ ] Object file emission
+- [x] Cranelift backend integration
+- [x] Object file emission
 
-### Stage B - Production Platform
+### Stage B - Production Platform (in progress)
 
-- [ ] Full standard library
-- [ ] Optimized code generation
-- [ ] Debug information (DWARF)
-- [ ] Profiling support
-- [ ] Package manager integration
+- [~] Full standard library (print/abs/min/max/int/float/bool implemented; len/type/str deferred)
+- [x] Optimized code generation (MIR optimizations to fixpoint)
+- [x] Debug information (DWARF)
+- [x] Profiling support
+- [x] Package manager integration
+- [ ] Formatter
+- [ ] Linter
+- [ ] Language server
 
-### Stage C - Self-hosting
+### Stage C - Self-hosting (not started)
 
 - [ ] Compiler written in Omni
-- [ ] Cross-compilation support
+- [ ] Cross-compilation support (CLI + codegen done; bootstrap + DDC not started)
 - [ ] Bootstrap verification
-- [ ] Compiler-as-library API
+- [ ] Compiler-as-library API (public compile() exists)
 - [ ] IDE tooling (LSP)
 
 ## Documentation

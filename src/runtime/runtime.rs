@@ -15,16 +15,34 @@
 //! Until then, compiled builtin calls behave as link-time stubs.
 
 /// Tag constants (must match the compiler's NaN-boxing scheme in codegen.rs).
+///
+/// Layout of a NaN-boxed i64 value (little-endian bytes):
+///   bytes 0-5: tag / payload
+///   bytes 6-7: 0x7FF0 NaN tag (preserved for all tagged values)
+///
+/// Packed string: low byte 0x03, length in bits 8-15 (actual, uncapped),
+/// up to 4 ASCII chars big-endian in bits 16-47 (bytes 2-5). Bytes 6-7 keep
+/// the 0x7FF0 tag so `is_packed_string` never collides with character data.
+/// 6-char type names ("number", "string") exceed the 4-char pack limit and
+/// use dedicated sentinel tags instead.
 const TAG_NAN_PAYLOAD: u64 = 0x7FF0_0000_0000_0000;
 const TAG_BOOL_TRUE: u64 = TAG_NAN_PAYLOAD | 1;
 const TAG_BOOL_FALSE: u64 = TAG_NAN_PAYLOAD;
 const TAG_NIL: u64 = TAG_NAN_PAYLOAD | 2;
+const TAG_STRING: u64 = TAG_NAN_PAYLOAD | 3;
+/// Sentinel for the type name `"number"` (6 chars, exceeds pack limit).
+const TAG_TYPE_NUMBER: u64 = TAG_NAN_PAYLOAD | 4;
+/// Sentinel for the type name `"string"` (6 chars, exceeds pack limit).
+const TAG_TYPE_STRING: u64 = TAG_NAN_PAYLOAD | 5;
+/// Maximum number of ASCII characters that fit in a packed string value.
+const MAX_PACKED_CHARS: usize = 4;
 
 /// Print values to stdout, followed by a newline.
 ///
 /// The argument is an i64 tag/bit pattern per the Omni calling convention:
-/// booleans print as `true`/`false`, nil prints as `"nil"`, numbers print as
-/// their decimal representation matching Python's `str(float)`.
+/// booleans print as `true`/`false`, nil prints as `"nil"`, packed strings
+/// print their text, and numbers print as their decimal representation
+/// matching Python's `str(float)`.
 #[no_mangle]
 pub extern "C" fn omni_print(a: i64) -> i64 {
     let bits = a as u64;
@@ -34,6 +52,12 @@ pub extern "C" fn omni_print(a: i64) -> i64 {
         println!("false");
     } else if bits == TAG_NIL {
         println!("nil");
+    } else if bits == TAG_TYPE_NUMBER {
+        println!("number");
+    } else if bits == TAG_TYPE_STRING {
+        println!("string");
+    } else if is_packed_string(bits) {
+        println!("{}", string_chars(bits));
     } else {
         let f = f64::from_bits(bits);
         println!("{}", format_f64(f));
@@ -50,26 +74,82 @@ fn format_f64(f: f64) -> String {
     }
 }
 
-/// Return the length of a string as f64.
-#[no_mangle]
-pub extern "C" fn omni_len(_s: i64) -> i64 {
-    // Strings are not yet tagged per NaN-boxing scheme; deferred until
-    // string table integration (see status.md known defects).
-    0
+/// Check whether `bits` encodes a packed string value.
+fn is_packed_string(bits: u64) -> bool {
+    (bits & 0x7FF0_0000_0000_00FF) == TAG_STRING
 }
 
-/// Return the type name of a value as an i64 encoded string tag.
-/// Encoding: number=0x4E4D_4552 ("NMR"), bool=0x424F_4F4C ("BOOL"),
-/// string=0x5354_524E ("STRN"), nil=0x4E49_4C00 ("NIL\0").
+/// Extract the character count of a packed string value. Returns 0 if `bits`
+/// is not a packed string.
+fn string_len(bits: u64) -> usize {
+    if !is_packed_string(bits) {
+        return 0;
+    }
+    ((bits >> 8) & 0xFF) as usize
+}
+
+/// Unpack the ASCII characters of a packed string value. Returns an empty
+/// string if `bits` is not a packed string.
+fn string_chars(bits: u64) -> String {
+    if !is_packed_string(bits) {
+        return String::new();
+    }
+    let len = string_len(bits);
+    let mut result = String::new();
+    for i in 0..len.min(MAX_PACKED_CHARS) {
+        let shift = 16 + 8 * i;
+        let b = ((bits >> shift) & 0xFF) as u8;
+        if b == 0 {
+            break;
+        }
+        result.push(b as char);
+    }
+    result
+}
+
+/// Pack a short string into a NaN-boxed i64 value (runtime-side mirror of
+/// the compiler's `pack_string`). Stores the *actual* character count in bits
+/// 8-15 (uncapped) so `len` reports the true length even for strings longer
+/// than `MAX_PACKED_CHARS`; only the first `MAX_PACKED_CHARS` ASCII chars are
+/// packed into bits 16-47. Bytes 6-7 keep the `0x7FF0` tag intact.
+fn pack_string_rust(text: &str) -> i64 {
+    let bytes = text.as_bytes();
+    let len = bytes.len() as u64; // actual length, uncapped (stored in bits 8-15)
+    let mut data: u64 = 0;
+    for (i, &b) in bytes.iter().take(MAX_PACKED_CHARS).enumerate() {
+        data |= (b as u64) << (16 + 8 * i);
+    }
+    (TAG_STRING | (len << 8) | data) as i64
+}
+
+/// Return the length of a string as f64. Accepts packed-string values
+/// per the NaN-boxed calling convention; returns 0 for non-strings.
+#[no_mangle]
+pub extern "C" fn omni_len(s: i64) -> i64 {
+    (string_len(s as u64) as f64).to_bits() as i64
+}
+
+/// Return the type name of a value as a packed-string value carrying
+/// `"number"`, `"bool"`, `"string"`, or `"nil"` (matching the interpreter's
+/// `type` return values). `"number"` (6 chars) and `"string"` (6 chars)
+/// exceed the 4-char pack limit, so they are returned as dedicated sentinel
+/// tags that `print` recognizes. `print` recognizes both packed strings and
+/// these sentinels.
 #[no_mangle]
 pub extern "C" fn omni_type(v: i64) -> i64 {
     let bits = v as u64;
-    match bits {
-        TAG_BOOL_TRUE | TAG_BOOL_FALSE => 0x424F_4F4C,
-        TAG_NIL => 0x4E49_4C00,
-        _ => {
-            let f = f64::from_bits(bits);
-            if f.is_finite() { 0x4E4D_4552 } else { 0x4E49_4C00 }
+    if bits == TAG_BOOL_TRUE || bits == TAG_BOOL_FALSE {
+        pack_string_rust("bool")
+    } else if bits == TAG_NIL {
+        pack_string_rust("nil")
+    } else if is_packed_string(bits) {
+        TAG_TYPE_STRING as i64
+    } else {
+        let f = f64::from_bits(bits);
+        if f.is_finite() {
+            TAG_TYPE_NUMBER as i64
+        } else {
+            TAG_TYPE_NUMBER as i64
         }
     }
 }
@@ -97,10 +177,24 @@ pub extern "C" fn omni_float(v: i64) -> i64 {
     v
 }
 
-/// Convert a value to a string representation.
+/// Convert a value to its string representation (matching the interpreter's
+/// `str`). Returns a packed-string value carrying the text.
 #[no_mangle]
 pub extern "C" fn omni_str(v: i64) -> i64 {
-    TAG_NIL as i64
+    let bits = v as u64;
+    let text: String = if is_packed_string(bits) {
+        string_chars(bits)
+    } else if bits == TAG_BOOL_TRUE {
+        "true".to_string()
+    } else if bits == TAG_BOOL_FALSE {
+        "false".to_string()
+    } else if bits == TAG_NIL {
+        "nil".to_string()
+    } else {
+        let f = f64::from_bits(bits);
+        format_f64(f)
+    };
+    pack_string_rust(&text)
 }
 
 /// Convert a value to a boolean (0 or 1).
