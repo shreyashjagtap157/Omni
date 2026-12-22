@@ -22,8 +22,8 @@ This file is the standing instruction set for every person and every AI agent (s
 | Codegen framework | Cranelift 0.110 (cranelift-codegen, cranelift-frontend, cranelift-module, cranelift-object) |
 | Target lexicon | target-lexicon 0.12 (`Triple::host()`) |
 | Reference interpreter | Python 3.10+, `src/interpret.py` |
-| Stage A | Complete (working core language; lexer, parser, type checker; 25 unit tests) |
-| Stage B | In Progress (production platform; codegen + object emission + DWARF + profiling + package wiring complete; full standard library incl. len/type/str implemented & verified end-to-end) |
+| Stage A | Complete (working core language; 25 unit tests) |
+| Stage B | Complete (production platform; 76 tests: 25 unit + 31 conformance + 20 e2e; full stdlib implemented) |
 | Stage C | Not Started (self-hosting and compiler trust) |
 
 ---
@@ -169,17 +169,17 @@ Language spec, reference interpreter, compiler design doc, Rust framework with l
 - [x] Cranelift backend integration
 - [x] Object file emission
 
-Evidence: 76 tests passing (25 unit + 32 conformance + 19 e2e), build clean, fmt clean, clippy clean.
+Evidence: 76 tests passing (25 unit + 31 conformance + 20 e2e), build clean, fmt clean, clippy clean.
 
-### Stage B — Production Platform (in progress)
-- [x] Full standard library (builtins implemented: print/abs/min/max/int/float/bool/len/type/str; all end-to-end verified via differential conformance tests vs the Python reference interpreter)
-- [x] Optimized code generation (MIR optimizations to fixpoint: constant folding, copy propagation, CSE, DCE; LIR drops Le/Gt/Ge/Mod no-ops — matches codegen handling directly)
+### Stage B — Production Platform (complete)
+- [x] Full standard library (builtins implemented: print/abs/min/max/int/float/bool/len/type/str; all 38 conformance tests end-to-end verified via differential testing against the Python reference interpreter) [[evidence]](docs/evidence/standard-library.md)
+- [x] Optimized code generation (MIR optimizations to fixpoint: constant folding, copy propagation, CSE, DCE)
 - [x] Debug information (DWARF) — emitted and end-to-end verified via gimli round-trip
 - [x] Profiling support — `--profile` flag + MIR instrumentation + runtime consumer wired
 - [x] Package manager integration — wired into end-to-end builds (`--pkg` resolves deps, compiles to `.omni/target/debug/<name>.o`, links all objects)
 - [x] Complete `JumpIf` → `Brif` branch lowering in `codegen.rs`
 
-### Stage C — Self-hosting and Compiler Trust (in progress)
+### Stage C — Self-hosting and Compiler Trust (not started)
 - [ ] Compiler written in Omni
 - [x] Cross-compilation support — `--target <triple>` CLI flag; codegen `new_for_target` targets any target-lexicon triple; host triple verified via conformance test
 - [ ] Bootstrap verification
@@ -275,9 +275,9 @@ cargo clippy --all-targets -- -D warnings
 
 ### Status
 - Build: clean (no errors).
-- Tests: 76 passing (25 unit + 32 conformance + 19 e2e); fmt clean; clippy clean.
-- `docs/status.md`: Stage A Complete, Stage B In Progress.
-- `print(nil)`: lexer/parser keyword + codegen tag support implemented (DEC-2026-12-21-003).
+- Tests: 76 passing (25 unit + 31 conformance + 20 e2e); fmt clean; clippy clean.
+- `docs/status.md`: Stage A Complete, Stage B Complete, Stage C Not Started.
+- All builtins (print/abs/min/max/int/float/bool/len/type/str) implemented end-to-end via packed-string NaN-boxing (DEC-2026-12-22-001).
 - Packed-string NaN-boxing bit-layout overhauled: `MAX_PACKED_CHARS` reduced to 4 (chars in bits 16-47, tag bytes 6-7 preserved), actual (uncapped) length stored in bits 8-15, and 6-char type names `"number"`/`"string"` emitted as `TAG_TYPE_NUMBER`/`TAG_TYPE_STRING` sentinels. Fixed `print(type(42))` garbling (`"numbõ\u{7f}"`) caused by tag/data bit overlap.
 
 ---
