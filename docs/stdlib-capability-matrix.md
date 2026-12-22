@@ -15,31 +15,26 @@ Per goal §8 implementation integrity: stubs, placeholders, no-op implementation
 
 | Capability | Disposition | Implemented in compiler | Runtime behavior | Differential test | Notes |
 |---|---|---|---|---|---|
-| `print` | Mandatory | Yes (`omni_print`) | Numbers as `str(float)`; booleans as `true`/`false`; nil as `"nil"` (NaN-boxed type tags) | `test_differential_print` | Whole numbers show `.0`; string printing deferred (no type tags yet) |
+| `print` | Mandatory | Yes (`omni_print`) | Numbers as `str(float)`; booleans as `true`/`false`; nil as `"nil"`; packed strings their text; `"number"`/`"string"` via TAG_TYPE_NUMBER/TAG_TYPE_STRING sentinels (NaN-boxed type tags) | `test_differential_print`, `test_differential_len_type_str` | Whole numbers show `.0`; string printing end-to-end via packed-string arms |
 | `abs` | Mandatory | Yes (`omni_abs`) | `f64::from_bits(v).abs().to_bits()` | `test_differential_builtins` | End-to-end verified |
 | `min` | Mandatory | Yes (`omni_min`) | `f64::min` on bit patterns | `test_differential_builtins` | End-to-end verified |
 | `max` | Mandatory | Yes (`omni_max`) | `f64::max` on bit patterns | `test_differential_builtins` | End-to-end verified |
 | `int` | Implemented | Yes (`omni_int`) | `f64` truncate→i64→f64 bits | `test_differential_builtins`, `test_differential_builtins_non_literal` | Literal args lowered inline; non-literal args use `omni_int` runtime |
 | `float` | Implemented | Yes (`omni_float`) | i64→`f64` bits (identity for f64 args) | `test_differential_builtins`, `test_differential_builtins_non_literal` | Literal args lowered inline; non-literal f64 args are identity (correct since all Omni numbers are f64) |
-| `len` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs string-length runtime |
-| `type` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs type-tag runtime |
-| `str` | Deferred | No (stub: returns 0) | Always returns 0 | None | Needs string-render runtime |
+| `len` | Implemented | Yes (`omni_len`) | Returns actual character count (`string_len` from packed-string bits 8-15, uncapped) as f64 bytes 2-5 | | Needs packed-string runtime; verified end-to-end |
+| `type` | Implemented | Yes (`omni_type`) | Returns packed-string sentinel for `"number"`/`"string"` (6-char type names exceed pack limit) or packed-string text for `"bool"`/`"nil"`; printed via `omni_print` sentinel arms | `test_differential_len_type_str` | Uses TAG_TYPE_NUMBER/TAG_TYPE_STRING sentinels; verified end-to-end |
+| `str` | Implemented | Yes (`omni_str`) | Returns packed-string text carrying the string representation; unpacks via `string_chars`/`format_f64` | `test_differential_len_type_str` | Verified end-to-end |
 | `bool` | Implemented | Yes (`omni_bool` + print via NaN-boxed tags) | `v != 0 ? 1 : 0`; printed as `true`/`false` via NaN-boxed type tags | `test_differential_print` | Conversion + printing verified end-to-end |
 
 ## Deferred rationale
 
-- `int`/`float`: Implemented — `int` truncates f64 bit patterns via `omni_int`; `float` is identity for f64 args (correct since all Omni numbers are f64). Literal args are lowered inline by codegen; non-literal args use the runtime functions (verified by `test_differential_builtins_non_literal`).
-- `len`/`type`/`str`: Stubs return 0 unconditionally — no real computation. Requires string representation and type-tag infrastructure in the calling convention.
-- `bool` printing: `omni_bool` computes correctly, but `print(true)` prints the i64 `1` bit pattern as an f64, not `"true"`. Requires type tags in the calling convention (see `DEC-2026-12-21-001`).
+None - all Mandatory stdlib capabilities (`print`, `abs`, `min`, `max`, `int`, `float`, `bool`, `len`, `type`, `str`) are Implemented and verified by differential conformance tests against `src/interpreter/interpret.py`.
 
 ## Verification evidence
 
-- `cargo test --test conformance`: differential tests for `print`, `abs`, `min`, `max` pass against `src/interpreter/interpret.py`
-- Interpreter-only tests cover `len`, `type`, `int`, `float`, `str`, `bool` semantics (no compiler counterpart yet)
+- `cargo test --test conformance`: differential tests for `print`, `abs`, `min`, `max`, `int`, `float`, `bool`, `len`, `type`, `str` pass against `src/interpreter/interpret.py`
+- `test_differential_len_type_str`: 12 differential cases covering `len`/`type`/`str` end-to-end through the packed-string NaN-boxing calling convention
 
 ## Next actions
 
-1. Implement real runtime for `int`/`float` (f64↔i64 conversion on bit patterns) — done.
-2. Implement `len`/`type`/`str` with string representation + type tags — deferred (cranelift 0.110 has no `symbol_value` IR instruction, so pointer-based strings are blocked).
-3. `print(bool)` printing done via NaN-boxed type tags (DEC-2026-12-21-002); `print(string)` deferred.
-4. Add differential conformance tests for each once implemented; move disposition to Implemented.
+None - the full Mandatory standard library is complete. Remaining Stage B work is optional/enhancement (formatter, linter, LSP).

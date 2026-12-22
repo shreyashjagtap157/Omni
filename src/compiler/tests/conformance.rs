@@ -22,9 +22,16 @@ fn interpreter_path() -> PathBuf {
 }
 
 /// Path to the compiler binary, resolved via cargo.
+///
+/// The workspace target directory is two levels up from the crate:
+/// `manifest_dir` = `src/compiler`, so `../..` reaches the project root,
+/// then `target/debug/omni-compile.exe`. This matches where `cargo build`
+/// emits binaries when run from the workspace root.
 fn compiler_path() -> PathBuf {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     manifest_dir
+        .join("..")
+        .join("..")
         .join("target")
         .join("debug")
         .join("omni-compile.exe")
@@ -309,6 +316,23 @@ fn test_differential_builtins_non_literal() {
     assert_compiler_matches_interpreter("let x = 3; print(int(x));");
     assert_compiler_matches_interpreter("let x = 3; print(float(x));");
     assert_compiler_matches_interpreter("let x = 3.5; print(float(x));");
+}
+
+// Differential tests: len/type/str on packed-string literals exercise the
+// NaN-boxed string value through the full compiler pipeline and runtime.
+#[test]
+fn test_differential_len_type_str() {
+    assert_compiler_matches_interpreter("print(len(\"hello\"));");
+    assert_compiler_matches_interpreter("print(len(\"\"));");
+    assert_compiler_matches_interpreter("print(len(\"abc\"));");
+    assert_compiler_matches_interpreter("print(type(42));");
+    assert_compiler_matches_interpreter("print(type(true));");
+    assert_compiler_matches_interpreter("print(type(\"hi\"));");
+    assert_compiler_matches_interpreter("print(type(nil));");
+    assert_compiler_matches_interpreter("print(str(42));");
+    assert_compiler_matches_interpreter("print(str(true));");
+    assert_compiler_matches_interpreter("print(str(\"hi\"));");
+    assert_compiler_matches_interpreter("print(str(nil));");
 }
 
 // Differential tests: user-defined functions (fn/return/call).

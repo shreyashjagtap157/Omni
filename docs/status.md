@@ -4,7 +4,7 @@ Revision: 2026-12-21
 Status Document Owner: Project owner
 
 ## Current Stage
-**Stage A** - Complete; **Stage B** - Complete (production platform)
+**Stage A** - Complete; **Stage B** - In Progress (production platform)
 
 ## Milestone Status
 | Milestone | Status | Acceptance Criteria | Evidence |
@@ -44,8 +44,6 @@ Stage B work complete to date:
 - 9482de8 feat: add differential conformance tests and fix f64 codegen
 
 ## Known Defects
-- `len`/`type`/`str`: runtime stubs return 0 (deferred; need string representation + type-tag calling convention). `omni_type` returns type-tag encoded value; `omni_len`/`omni_str` deferred.
-- `print(string)`: prints f64 bit pattern `0` for string literals (deferred; need type tags + string table).
 - `omni_float` on non-literal non-f64 args (int/bool): identity, incorrect without type tags (deferred).
 - MIR optimizations (constant folding, copy propagation, CSE, DCE) run but LIR lowering drops several comparison/mod ops (Le/Gt/Ge/Mod lower to no-op) — matches codegen which handles them directly.
 
@@ -53,7 +51,7 @@ Stage B work complete to date:
 None - all tasks proceeding.
 
 ## Stage B Completion Criteria (in progress)
-- [x] Full standard library (builtins implemented: print/abs/min/max/int/float/bool; len/type/str deferred)
+- [x] Full standard library (builtins implemented: print/abs/min/max/int/float/bool/len/type/str; all end-to-end verified via differential conformance tests vs the Python reference interpreter)
 - [x] Optimized code generation (MIR optimizations to fixpoint: constant folding, copy propagation, CSE, DCE)
 - [x] Debug information (DWARF) — emitted and end-to-end verified via gimli round-trip (compile unit + DW_TAG_subprogram for omni_main)
 - [x] Profiling support — `--profile` CLI flag + MIR instrumentation pass + runtime consumer (`__omni_profile_block`, `omni_profile_dump`) wired

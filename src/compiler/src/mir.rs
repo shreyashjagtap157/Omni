@@ -27,6 +27,10 @@ pub enum Immediate {
     F32(f32),
     Bool(bool),
     Nil,
+    /// A packed string literal carried through the NaN-boxed i64 calling
+    /// convention. The actual bit pattern is produced by codegen's
+    /// `pack_string` / runtime's string-table lookup.
+    String(String),
     Label(String),
     Offset(i32),
 }
@@ -42,6 +46,7 @@ impl Hash for Immediate {
             Immediate::F32(n) => n.to_bits().hash(state),
             Immediate::Bool(b) => b.hash(state),
             Immediate::Nil => 0u8.hash(state),
+            Immediate::String(s) => s.hash(state),
             Immediate::Label(s) => s.hash(state),
             Immediate::Offset(o) => o.hash(state),
         }
@@ -551,11 +556,11 @@ impl MirBuilder {
                 });
                 Ok(dst)
             }
-            Expr::String(_s) => {
+            Expr::String(s) => {
                 let dst = self.next_reg();
                 self.current_insts.push(Inst::Const {
                     dst: dst.clone(),
-                    imm: Immediate::I64(0),
+                    imm: Immediate::String(s.clone()),
                 });
                 Ok(dst)
             }

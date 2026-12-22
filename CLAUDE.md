@@ -21,9 +21,9 @@ This file is the standing instruction set for every person and every AI agent (s
 | Bootstrap language | Rust |
 | Codegen framework | Cranelift 0.110 (cranelift-codegen, cranelift-frontend, cranelift-module, cranelift-object) |
 | Target lexicon | target-lexicon 0.12 (`Triple::host()`) |
-| Reference interpreter | Python 3.10+, `src/interpreter/interpret.py` |
-| Stage A | Complete (working core language; 19 tests: 8 unit + 11 conformance) |
-| Stage B | Complete (production platform) |
+| Reference interpreter | Python 3.10+, `src/interpret.py` |
+| Stage A | Complete (working core language; lexer, parser, type checker; 25 unit tests) |
+| Stage B | In Progress (production platform; codegen + object emission + DWARF + profiling + package wiring complete; full standard library incl. len/type/str implemented & verified end-to-end) |
 | Stage C | Not Started (self-hosting and compiler trust) |
 
 ---
@@ -37,16 +37,25 @@ Omni/                                         # project root
 ├── LICENSE                                   # MIT (pending confirmation)
 ├── Cargo.toml                                # Rust workspace root
 ├── src/
-│   ├── interpreter/
-│   │   └── interpret.py                      # Python reference interpreter
+│   ├── interpret.py                          # Python reference interpreter
+│   ├── runtime/
+│   │   └── runtime.rs                        # builtin runtime (omni_print, omnis_*, profiling)
 │   └── compiler/                             # Rust native compiler crate
 │       ├── Cargo.toml                        # compiler crate manifest
+│       ├── Cargo.lock
 │       ├── src/
-│       │   ├── lib.rs                        # lexer, tokens, AST, type checker (+ unit tests)
-│       │   ├── mir.rs                        # MIR: Inst, Block, Terminator, MirModule, MirBuilder, optimize()
-│       │   └── codegen.rs                    # Cranelift lowering + object file emission
+│       │   ├── lib.rs                        # lexer, tokens, AST, type checker, compile() API (+ unit tests)
+│       │   ├── mir.rs                        # MIR + MirBuilder + optimize()
+│       │   ├── lir.rs                        # LIR register-based IR (lowering not wired into codegen)
+│       │   ├── codegen.rs                    # Cranelift lowering + object file emission
+│       │   ├── dwarf.rs                      # DWARF v4 debug section emission
+│       │   ├── main.rs                       # CLI: --run --profile --target --pkg
+│       │   ├── parser.rs                     # recursive-descent parser (+ unit tests)
+│       │   ├── package.rs                    # omni.toml manifest + dependency resolution
+│       │   └── profiling.rs                  # MIR profiling instrumentation
 │       └── tests/
-│           └── conformance.rs                # differential tests vs Python interpreter (subprocess)
+│           ├── conformance.rs                # differential tests vs Python interpreter (31 tests)
+│           └── e2e.rs                        # end-to-end object/DWARF/profiling tests (19 tests)
 ├── docs/
 │   ├── status.md                             # stage milestones & acceptance criteria
 │   ├── spec.md                               # language specification (grammar, semantics)
@@ -54,8 +63,12 @@ Omni/                                         # project root
 │   ├── requirements-register.md
 │   ├── threat-model.md
 │   ├── tcb-inventory.md
-│   └── decisions/                            # architecture decision records
-├── docs/tutorials/                           # getting-started, language-basics
+│   ├── omni-perpetual-goal.md                # governing project charter (v2.2.0)
+│   ├── stdlib-capability-matrix.md
+│   ├── bootstrap-research.md
+│   ├── evidence/
+│   └── decisions/                            # architecture decision records (9 DEC records)
+├── docs/tutorials/                           # getting-started, language-basics, compiler-development
 └── docs/api/                                 # compiler-api, standard-library (planned)
 ```
 
@@ -88,7 +101,7 @@ cargo test <test_name> -- --nocapture
 cargo doc --no-deps
 
 # Run the Python reference interpreter on a source file
-python3 src/interpreter/interpret.py path/to/file.omni
+python3 src/interpret.py path/to/file.omni
 
 # Check formatting
 cargo fmt --check
@@ -156,10 +169,10 @@ Language spec, reference interpreter, compiler design doc, Rust framework with l
 - [x] Cranelift backend integration
 - [x] Object file emission
 
-Evidence: 19 tests passing (8 unit + 11 conformance), build clean, pushed to `origin/main` @ ab91cfc.
+Evidence: 76 tests passing (25 unit + 32 conformance + 19 e2e), build clean, fmt clean, clippy clean.
 
-### Stage B — Production Platform (complete)
-- [x] Full standard library (builtins implemented: print/abs/min/max/int/float/bool; len/type/str deferred — documented known defects)
+### Stage B — Production Platform (in progress)
+- [x] Full standard library (builtins implemented: print/abs/min/max/int/float/bool/len/type/str; all end-to-end verified via differential conformance tests vs the Python reference interpreter)
 - [x] Optimized code generation (MIR optimizations to fixpoint: constant folding, copy propagation, CSE, DCE; LIR drops Le/Gt/Ge/Mod no-ops — matches codegen handling directly)
 - [x] Debug information (DWARF) — emitted and end-to-end verified via gimli round-trip
 - [x] Profiling support — `--profile` flag + MIR instrumentation + runtime consumer wired
@@ -175,7 +188,7 @@ Evidence: 19 tests passing (8 unit + 11 conformance), build clean, pushed to `or
 
 ### Phase cadence
 1. Spec change → `docs/spec.md`
-2. Implement in Python interpreter first (`src/interpreter/interpret.py`)
+2. Implement in Python interpreter first (`src/interpret.py`)
 3. Add conformance test (`src/compiler/tests/conformance.rs`)
 4. Implement in Rust compiler (`src/compiler/src/`)
 5. Add decision record (`docs/decisions/`)
@@ -258,13 +271,14 @@ cargo clippy --all-targets -- -D warnings
 
 ### `src/compiler/src/codegen.rs` — JumpIf → Brif branch lowering (COMPLETE)
 
-`compile_module` lowers all MIR blocks into a single Cranelift function using `InstructionData::Brif`. The three cranelift-frontend 0.110 API mismatches (`builder.br`, `builder.brz`, `builder.ins().unreachable()`) were fixed by constructing `InstructionData::{Jump,Brif,Trap}` via `builder.ins().build(...)`, then `builder.seal_block()` + `builder.finalize()`. NaN-boxed type tags (bool/nil) and nil literal support are implemented.
+`compile_module` lowers all MIR blocks into a single Cranelift function using `InstructionData::Brif` along with `build`/`seal_block`/`finalize`. NaN-boxed type tags (bool/nil), truthy-aware `Not`/`JumpIf`, and nil literal support are implemented.
 
 ### Status
-- Build: clean (no errors, pre-existing dead_code warnings only).
-- Tests: 68 passing (22 unit + 28 conformance + 17 e2e); fmt clean; clippy clean.
+- Build: clean (no errors).
+- Tests: 76 passing (25 unit + 32 conformance + 19 e2e); fmt clean; clippy clean.
 - `docs/status.md`: Stage A Complete, Stage B In Progress.
-- `print(nil)` implemented (DEC-2026-12-21-003); committed and pushed to origin/main @ 5d1c5ee.
+- `print(nil)`: lexer/parser keyword + codegen tag support implemented (DEC-2026-12-21-003).
+- Packed-string NaN-boxing bit-layout overhauled: `MAX_PACKED_CHARS` reduced to 4 (chars in bits 16-47, tag bytes 6-7 preserved), actual (uncapped) length stored in bits 8-15, and 6-char type names `"number"`/`"string"` emitted as `TAG_TYPE_NUMBER`/`TAG_TYPE_STRING` sentinels. Fixed `print(type(42))` garbling (`"numbõ\u{7f}"`) caused by tag/data bit overlap.
 
 ---
 
