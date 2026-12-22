@@ -229,6 +229,14 @@ pub struct MirBuilder {
     next_register: usize,
     /// Stack of (continue_target, break_target) for enclosing loops.
     loop_stack: Vec<(String, String)>,
+    /// User-defined functions collected during lowering; keyed by name. Their
+    /// bodies are inlined at each call site rather than emitted as standalone
+    /// MIR blocks (no calling convention yet).
+    functions: HashMap<String, (Vec<String>, Vec<Stmt>)>,
+    /// Tracks the last expression value for block return semantics.
+    /// When the current block is finalized without an explicit return,
+    /// this becomes the return value.
+    last_block_value: Option<Value>,
 }
 
 impl MirBuilder {
@@ -241,6 +249,8 @@ impl MirBuilder {
             block_ids: 0,
             next_register: 0,
             loop_stack: Vec::new(),
+            functions: HashMap::new(),
+            last_block_value: None,
         }
     }
 
@@ -256,19 +266,29 @@ impl MirBuilder {
         self.block_ids += 1;
         self.current_block = Some(entry_block.clone());
         self.current_insts = Vec::new();
+        self.last_block_value = None;
 
         for stmt in stmts {
-            self.emit_stmt(stmt)?;
+            match stmt {
+                Stmt::Fn { name, params, body } => {
+                    self.functions
+                        .insert(name.clone(), (params.clone(), body.clone()));
+                }
+                _ => self.emit_stmt(stmt)?,
+            }
         }
 
         // Create final block only if the current block hasn't been finalized yet
         // (e.g. a Stmt::Return already terminated it).
+        // The return value is the last expression value (if any).
         if let Some(block_id) = &self.current_block {
             if !self.blocks.contains_key(block_id) {
                 let block = Block {
                     id: block_id.clone(),
                     insts: std::mem::take(&mut self.current_insts),
-                    terminator: Some(Terminator::Return { value: None }),
+                    terminator: Some(Terminator::Return {
+                        value: self.last_block_value.take(),
+                    }),
                 };
                 self.blocks.insert(block_id.clone(), block);
             }
@@ -306,7 +326,8 @@ impl MirBuilder {
     fn emit_stmt(&mut self, stmt: &Stmt) -> Result<(), String> {
         match stmt {
             Stmt::Expr(expr) => {
-                self.emit_expr(expr)?;
+                // Store the expression result for block return semantics
+                self.last_block_value = Some(self.emit_expr(expr)?);
             }
             Stmt::Let {
                 name,
@@ -440,6 +461,10 @@ impl MirBuilder {
             Stmt::Use { path: _, alias: _ } => {
                 // `use` is a compile-time name binding; no MIR instruction is
                 // emitted. Real symbol resolution is deferred to codegen/link.
+            }
+            Stmt::Fn { .. } => {
+                // Function bodies are collected during `build` and inlined at
+                // each call site; nothing to emit at the statement level.
             }
             Stmt::If {
                 condition,
@@ -677,11 +702,79 @@ impl MirBuilder {
                         });
                         return Ok(dst);
                     }
+                    // User-defined function: inline its body at the call site.
+                    if let Some((params, body)) = self.functions.get(name) {
+                        if params.len() != arguments.len() {
+                            return Err(format!(
+                                "function '{name}' expects {} arguments, got {}",
+                                params.len(),
+                                arguments.len()
+                            ));
+                        }
+                        let params = params.clone();
+                        let body = body.clone();
+                        let mut arg_vals = Vec::new();
+                        for arg in arguments {
+                            arg_vals.push(self.emit_expr(arg)?);
+                        }
+                        return self.emit_inline_fn(&params, &arg_vals, &body);
+                    }
                 }
                 Err("User-defined function calls are not supported".to_string())
             }
             _ => Err("Unsupported expression".to_string()),
         }
+    }
+
+    /// Inline a user-defined function body at a call site.
+    ///
+    /// Each parameter is bound to the corresponding argument value via a `Bind`
+    /// instruction, then the body statements are emitted. A final `Return` in
+    /// the body produces a value; if the body falls off the end without
+    /// returning, the result is `nil` (an f64 zero register).
+    #[allow(dead_code)]
+    fn emit_inline_fn(
+        &mut self,
+        params: &[String],
+        arg_vals: &[Value],
+        body: &[Stmt],
+    ) -> Result<Value, String> {
+        // Bind parameters to argument values.
+        for (param, arg) in params.iter().zip(arg_vals.iter()) {
+            self.vars.insert(param.clone(), arg.clone());
+            // NOTE: Inst::Bind is intentionally not emitted here because
+            // codegen does not use Bind instructions; the variable mapping
+            // is handled entirely via self.vars during expression lowering.
+        }
+
+        // Emit the body, capturing any return value.
+        let mut result: Option<Value> = None;
+        for stmt in body {
+            match stmt {
+                Stmt::Return(expr) => {
+                    let value = match expr {
+                        Some(e) => Some(self.emit_expr(e)?),
+                        None => None,
+                    };
+                    result = value;
+                    break;
+                }
+                other => self.emit_stmt(other)?,
+            }
+        }
+
+        Ok(match result {
+            Some(v) => v,
+            None => {
+                // No return: yield nil (f64 zero).
+                let dst = self.next_reg();
+                self.current_insts.push(Inst::Const {
+                    dst: dst.clone(),
+                    imm: Immediate::Nil,
+                });
+                dst
+            }
+        })
     }
 
     #[allow(dead_code)]

@@ -538,6 +538,14 @@ pub enum Stmt {
     Break,
     /// Continue to the next iteration of the enclosing loop.
     Continue,
+    /// `fn name(params) { body }` function declaration. Lowered by inlining the
+    /// body at each call site (see MirBuilder); functions are not emitted as
+    /// standalone MIR blocks.
+    Fn {
+        name: String,
+        params: Vec<String>,
+        body: Vec<Stmt>,
+    },
     /// `mod name { ... }` module declaration.
     Mod {
         name: String,
@@ -731,6 +739,18 @@ impl TypeChecker {
             // scope; the module itself has no value type.
             Stmt::Mod { name: _, items } => {
                 for stmt in items {
+                    self.check_statement(stmt);
+                }
+                Some(Type::Nil)
+            }
+            // `fn name(params) { body }`: type-check the body in a nested
+            // scope; the function itself has no value type at call sites.
+            Stmt::Fn {
+                name: _,
+                params: _,
+                body,
+            } => {
+                for stmt in body {
                     self.check_statement(stmt);
                 }
                 Some(Type::Nil)

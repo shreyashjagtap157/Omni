@@ -213,6 +213,9 @@ fn main() {
 
     // Codegen -> object file
     let bytes = compile_to_object(&source, true, profile, target);
+
+    // Always write the object file to disk so callers can use it even
+    // without linking or --run.
     fs::write(&output_path, &bytes).unwrap_or_else(|e| {
         eprintln!("error: cannot write {output_path}: {e}");
         process::exit(1);
@@ -323,10 +326,22 @@ fn main() {
         )
         .expect("write wrapper");
         let mut link = Command::new("rustc");
+        // When --run is used, write the object to a temp file to avoid
+        // LNK1149 (output filename matches input filename on Windows).
+        let main_obj = if run {
+            env::temp_dir().join(format!("omni_compile_main_{pid}_{n}.o"))
+        } else {
+            PathBuf::from(&output_path)
+        };
+        // Write the object file
+        fs::write(&main_obj, &bytes).unwrap_or_else(|e| {
+            eprintln!("error: cannot write {main_obj:?}: {e}");
+            process::exit(1);
+        });
         link.arg(&wrapper)
             .arg("-Clink-arg=/SUBSYSTEM:CONSOLE")
             .arg(format!("-Clink-arg=/OUT:{}", exe_path))
-            .arg(format!("-Clink-arg={}", output_path))
+            .arg(format!("-Clink-arg={}", main_obj.display()))
             .arg(format!("-Clink-arg={}", runtime_obj.display()));
         for dep_obj in &dep_objs {
             link.arg(format!("-Clink-arg={}", dep_obj.display()));

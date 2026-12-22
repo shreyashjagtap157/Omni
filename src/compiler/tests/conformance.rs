@@ -311,6 +311,16 @@ fn test_differential_builtins_non_literal() {
     assert_compiler_matches_interpreter("let x = 3.5; print(float(x));");
 }
 
+// Differential tests: user-defined functions (fn/return/call).
+#[test]
+fn test_differential_fn() {
+    assert_compiler_matches_interpreter("fn add(a, b) { return a + b; }\nprint(add(2, 3));");
+    assert_compiler_matches_interpreter("fn double(x) { return x * 2; }\nprint(double(21));");
+    assert_compiler_matches_interpreter("fn identity(x) { return x; }\nprint(identity(7));");
+    // A function that returns without an explicit return yields nil.
+    assert_compiler_matches_interpreter("fn noop() { }\nprint(noop());");
+}
+
 // Comparison differential tests are deferred: the compiler lowers comparison
 // results to i64 0/1 which `omni_print` treats as f64 bit patterns, so
 // `print(5 == 5)` would not match the interpreter's "true". Re-enable when

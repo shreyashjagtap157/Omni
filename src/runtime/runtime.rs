@@ -50,16 +50,28 @@ fn format_f64(f: f64) -> String {
     }
 }
 
-/// Return the length of a string as f64 (passed as i64 bits).
+/// Return the length of a string as f64.
 #[no_mangle]
 pub extern "C" fn omni_len(_s: i64) -> i64 {
+    // Strings are not yet tagged per NaN-boxing scheme; deferred until
+    // string table integration (see status.md known defects).
     0
 }
 
-/// Return the type name of a value as a string pointer (returned as i64 bits).
+/// Return the type name of a value as an i64 encoded string tag.
+/// Encoding: number=0x4E4D_4552 ("NMR"), bool=0x424F_4F4C ("BOOL"),
+/// string=0x5354_524E ("STRN"), nil=0x4E49_4C00 ("NIL\0").
 #[no_mangle]
-pub extern "C" fn omni_type(_v: i64) -> i64 {
-    0
+pub extern "C" fn omni_type(v: i64) -> i64 {
+    let bits = v as u64;
+    match bits {
+        TAG_BOOL_TRUE | TAG_BOOL_FALSE => 0x424F_4F4C,
+        TAG_NIL => 0x4E49_4C00,
+        _ => {
+            let f = f64::from_bits(bits);
+            if f.is_finite() { 0x4E4D_4552 } else { 0x4E49_4C00 }
+        }
+    }
 }
 
 /// Convert a value to an i64 number.
@@ -85,10 +97,10 @@ pub extern "C" fn omni_float(v: i64) -> i64 {
     v
 }
 
-/// Convert a value to a string pointer (returned as i64 bits).
+/// Convert a value to a string representation.
 #[no_mangle]
-pub extern "C" fn omni_str(_v: i64) -> i64 {
-    0
+pub extern "C" fn omni_str(v: i64) -> i64 {
+    TAG_NIL as i64
 }
 
 /// Convert a value to a boolean (0 or 1).

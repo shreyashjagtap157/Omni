@@ -345,6 +345,14 @@ class Lexer:
         self.tokens.append(Token(kind, text, literal, self.line))
 
 
+class ReturnValue(Exception):
+    """Control-flow exception carrying a function's return value."""
+
+    def __init__(self, value: Value):
+        self.value = value
+        super().__init__()
+
+
 def is_digit(c: str) -> bool:
     return '0' <= c <= '9'
 
@@ -427,6 +435,11 @@ class LetStmt(Stmt):
 
 
 @dataclass
+class ReturnStmt(Stmt):
+    value: Optional[Expr] = None
+
+
+@dataclass
 class ExprStmt(Stmt):
     expr: Expr
 
@@ -437,6 +450,15 @@ class Item:
     stmt: Optional[Stmt] = None
     mod: Optional['ModItem'] = None
     use: Optional['UseItem'] = None
+    fn: Optional['FnItem'] = None
+
+
+@dataclass
+class FnItem:
+    """`fn name(params) block` function declaration."""
+    name: str
+    params: List[str]
+    body: Block
 
 
 @dataclass
@@ -475,20 +497,55 @@ class Parser:
 
     def parse_item(self) -> Item:
         """Parse a single top-level item."""
+        if self.match(TokenKind.FN):
+            return Item(fn=self.parse_fn_item())
         if self.match(TokenKind.MOD):
             return Item(mod=self.parse_mod_item())
         if self.match(TokenKind.USE):
             return Item(use=self.parse_use_item())
         return Item(stmt=self.parse_statement())
 
+    def parse_fn_item(self) -> FnItem:
+        """Parse `fn name(params) block`."""
+        name_token = self.consume(TokenKind.IDENTIFIER, "Expect function name after 'fn'.")
+        self.consume(TokenKind.LEFT_PAREN, "Expect '(' after function name.")
+        params: List[str] = []
+        if not self.check((TokenKind.RIGHT_PAREN,)):
+            while True:
+                param = self.consume(TokenKind.IDENTIFIER, "Expect parameter name.")
+                params.append(param.lexeme)
+                if not self.match(TokenKind.COMMA):
+                    break
+        self.consume(TokenKind.RIGHT_PAREN, "Expect ')' after parameters.")
+        block = self.parse_block()
+        return FnItem(name=name_token.lexeme, params=params, body=block)
+
+    def parse_block(self) -> Block:
+        """Parse a `{ stmt* expr? }` block."""
+        self.consume(TokenKind.LEFT_BRACE, "Expect '{' before block body.")
+        statements: List[Any] = []
+        while not self.check((TokenKind.RIGHT_BRACE,)) and not self.is_at_end():
+            statements.append(self.parse_statement())
+        value: Optional[Expr] = None
+        if not self.check((TokenKind.RIGHT_BRACE,)):
+            value = self.expression()
+        self.consume(TokenKind.RIGHT_BRACE, "Expect '}' after block body.")
+        return Block(statements=statements, value=value)
+
     def parse_statement(self) -> Stmt:
-        """Parse a statement: let binding or expression."""
+        """Parse a statement: let binding, return, or expression."""
         if self.match(TokenKind.LET):
             name = self.consume(TokenKind.IDENTIFIER, "Expect variable name after 'let'.")
             self.consume(TokenKind.ASSIGN, "Expect '=' after variable name in 'let'.")
             value = self.expression()
             self.consume(TokenKind.SEMICOLON, "Expect ';' after 'let' initializer.")
             return LetStmt(name=name.lexeme, value=value)
+        if self.match(TokenKind.RETURN):
+            value: Optional[Expr] = None
+            if not self.match(TokenKind.SEMICOLON):
+                value = self.expression()
+                self.consume(TokenKind.SEMICOLON, "Expect ';' after return value.")
+            return ReturnStmt(value=value)
         expr = self.expression()
         # Trailing ';' is optional at statement level; consume if present.
         if self.match(TokenKind.SEMICOLON):
@@ -585,6 +642,17 @@ class Parser:
         if self.match(TokenKind.LEFT_PAREN):
             return self.finish_call(expr)
         return expr
+
+    def parse_fn_call(self, callee: Token) -> Expr:
+        """Parse `name(args)` as a Call expression."""
+        arguments: List[Expr] = []
+        if not self.check((TokenKind.RIGHT_PAREN,)):
+            while True:
+                arguments.append(self.expression())
+                if not self.match(TokenKind.COMMA):
+                    break
+        self.consume(TokenKind.RIGHT_PAREN, "Expect ')' after arguments.")
+        return Call(callee, arguments)
 
     def primary(self) -> Expr:
         if self.match(TokenKind.NUMBER):
@@ -720,6 +788,7 @@ class Interpreter:
     def __init__(self):
         self.environment = Environment()
         self.modules: Dict[str, Environment] = {}
+        self.functions: Dict[str, FnItem] = {}
 
     def interpret_program(self, program: Program) -> Value:
         """Interpret a full program: evaluate items in order."""
@@ -731,6 +800,8 @@ class Interpreter:
                 last = self._eval_mod(item.mod)
             elif item.use is not None:
                 self._eval_use(item.use)
+            elif item.fn is not None:
+                self.functions[item.fn.name] = item.fn
         return last
 
     def _eval_stmt(self, stmt: Stmt) -> Value:
@@ -739,6 +810,9 @@ class Interpreter:
             value = self.evaluate(stmt.value)
             self.environment.define(stmt.name, value)
             return value
+        if isinstance(stmt, ReturnStmt):
+            value = self.evaluate(stmt.value) if stmt.value is not None else NilValue()
+            raise ReturnValue(value)
         if isinstance(stmt, ExprStmt):
             return self.evaluate(stmt.expr)
         return NilValue()
@@ -935,7 +1009,37 @@ class Interpreter:
                 return left if left.value > right.value else right
             raise Exception(f"max requires two numbers or two strings")
 
+        if name in self.functions:
+            fn = self.functions[name]
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != len(fn.params):
+                raise Exception(
+                    f"function '{name}' expects {len(fn.params)} arguments, got {len(args)}"
+                )
+            # Execute body in a child environment binding parameters.
+            previous = self.environment
+            self.environment = Environment(outer=previous)
+            for param, arg in zip(fn.params, args):
+                self.environment.define(param, arg)
+            result: Value = NilValue()
+            try:
+                self._eval_block(fn.body)
+            except ReturnValue as rv:
+                result = rv.value
+            finally:
+                self.environment = previous
+            return result
+
         raise Exception(f"Undefined function '{name}'")
+
+    def _eval_block(self, block: Block) -> Value:
+        """Evaluate a block's statements and optional final expression."""
+        last: Value = NilValue()
+        for stmt in block.statements:
+            last = self._eval_stmt(stmt)
+        if block.value is not None:
+            last = self.evaluate(block.value)
+        return last
 
     @staticmethod
     def _stringify(value: Value) -> str:

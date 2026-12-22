@@ -30,6 +30,9 @@ impl Parser {
         if self.match_keyword("let") {
             return self.let_declaration();
         }
+        if self.match_keyword("fn") {
+            return self.fn_declaration();
+        }
         if self.match_keyword("mod") {
             return self.mod_declaration();
         }
@@ -37,6 +40,31 @@ impl Parser {
             return self.use_declaration();
         }
         self.statement()
+    }
+
+    fn fn_declaration(&mut self) -> Result<Stmt, String> {
+        let name = self.expect_identifier()?;
+        self.expect_token(&Token::LeftParen, "'('")?;
+        let mut params = Vec::new();
+        if !self.match_token(&Token::RightParen) {
+            loop {
+                params.push(self.expect_identifier()?);
+                if self.match_token(&Token::RightParen) {
+                    break;
+                }
+                self.expect_token(&Token::Comma, "','")?;
+            }
+        }
+        self.expect_token(&Token::LeftBrace, "'{'")?;
+        let body = self.block_statement()?;
+        match body {
+            Stmt::Block(stmts) => Ok(Stmt::Fn {
+                name,
+                params,
+                body: stmts,
+            }),
+            _ => unreachable!("block_statement always returns Stmt::Block"),
+        }
     }
 
     fn let_declaration(&mut self) -> Result<Stmt, String> {
@@ -251,8 +279,8 @@ impl Parser {
                     break;
                 }
             }
+            self.expect_token(&Token::RightParen, "')'")?;
         }
-        self.expect_token(&Token::RightParen, "')'")?;
         Ok(Expr::Call {
             callee: Box::new(callee),
             arguments,

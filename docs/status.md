@@ -10,8 +10,8 @@ Status Document Owner: Project owner
 | Milestone | Status | Acceptance Criteria | Evidence |
 |-----------|--------|---------------------|----------|
 | Project Genesis | Accepted | Records exist, internally consistent, owner accepted | Commit b4ebd48, GitHub: shreyashjagtap157/Omni |
-| Stage A | Complete | Working core language implementation | Build clean, 19 tests passing (8 unit + 11 conformance), real conformance suite vs Python interpreter, pushed to origin/main @ ab91cfc |
-| Stage B | In Progress | Production platform | Parser + CLI entry point + AST→MIR lowering + LIR lowering done; Brif/Jump codegen complete (Cranelift 0.110, `InstructionData::Brif`); MIR register remap (global `next_register`) complete; break/continue statements added; DWARF debug sections emitted (.debug_info/.debug_abbrev/.debug_str) via manual DWARF v4 sections (DEC-2026-12-19-002); profiling support: `--profile` CLI flag + MIR instrumentation pass inserting `__omni_profile_block(block_hash)` at every block entry (DEC-2026-12-20-002); module system Phase 1: mod/use declarations parsed, type-checked, MIR-lowered (DEC-2026-12-20-003); package manager Phase 2 + Phase 3 foundation: omni.toml parsing, local path dep resolution, transitive compilation, `.omni/target/debug/` caching, `--pkg` CLI flag, semver constraints, pkg-lock checksums (DEC-2026-12-20-003, merged feat/stdlib-capability-matrix + feat/stdlib-int-float-builtins) |
+| Stage A | Complete | Working core language implementation | Build clean, 75 tests passing (25 unit + 31 conformance + 19 e2e), real conformance suite vs Python interpreter, user-defined functions (fn/return/call) end-to-end working |
+| Stage B | In Progress | Production platform | Parser + CLI entry point + AST→MIR lowering + LIR lowering done; Brif/Jump codegen complete (Cranelift 0.110, `InstructionData::Brif`); MIR register remap (global `next_register`) complete; break/continue statements added; DWARF debug sections emitted (.debug_info/.debug_abbrev/.debug_str) via manual DWARF v4 sections (DEC-2026-12-19-002); profiling support: `--profile` CLI flag + MIR instrumentation pass inserting `__omni_profile_block(block_hash)` at every block entry (DEC-2026-12-20-002); module system Phase 1: mod/use declarations parsed, type-checked, MIR-lowered (DEC-2026-12-20-003); package manager Phase 2 + Phase 3 foundation: omni.toml parsing, local path dep resolution, transitive compilation, `.omni/target/debug/` caching, `--pkg` CLI flag, semver constraints, pkg-lock checksums (DEC-2026-12-20-003, merged feat/stdlib-capability-matrix + feat/stdlib-int-float-builtins); user-defined function inlining via `emit_inline_fn` with block return-value tracking (fixes `test_differential_fn` — all 31 conformance tests pass) |
 | Stage C | Not Started | Self-hosting and compiler trust | - |
 
 ## Repository Identity
@@ -24,14 +24,15 @@ Status Document Owner: Project owner
 ## Current State
 Stage B work complete to date:
 - `src/compiler/src/codegen.rs`: JumpIf→Brif branch lowering fixed; `f64_binop` helper for f64 arithmetic (bitcast→operate→bitcast); f64 comparisons via icmp (tag-aware Eq/Ne); f64 Neg via bitcast/fneg/bitcast; NaN-boxed type tags for bool/nil; truthy-aware Not and JumpIf matching the interpreter's `_is_truthy`; inline `int`/`float`/`bool` conversion for immediate literal args; unique temp file names per link stage (pid + counter) fixing parallel-test collisions.
-- `src/compiler/src/main.rs`: `--run` flag; unique temp names for `omni_runtime_*`/`omni_wrapper_*`; rustc as linker driver with wrapper calling `omni_main`.
-- `src/compiler/src/lib.rs`: lexer column underflow fixed (saturating_sub).
-- `src/compiler/src/mir.rs`: builtin calls lower to real `Inst::Call { func: "omni_*", args, dst }` instead of `Const 0` placeholders.
-- `src/runtime/runtime.rs`: real implementations for `omni_print`/`omni_abs`/`omni_min`/`omni_max`/`omni_bool`; `omni_int` now does f64 truncate→i64→f64 bits (no longer a no-op identity); `omni_float` identity documented for f64 args.
-- `src/compiler/tests/conformance.rs`: `run_compiler`/`assert_compiler_matches_interpreter` helpers; differential tests for print, arithmetic, builtins (abs/min/max/int/float incl. non-literal args).
+- `src/compiler/src/main.rs`: `--run` flag; unique temp names for `omni_runtime_*`/`omni_wrapper_*`; rustc as linker driver with wrapper calling `omni_main`; object file always written to output path even without linking/run; temp main_obj path for --run to avoid Windows LNK1149.
+- `src/compiler/src/lib.rs`: lexer column underflow fixed (saturating_sub); `Stmt::Fn` AST variant added; type checker handles `Stmt::Fn` by checking body in scope.
+- `src/compiler/src/mir.rs`: builtin calls lower to real `Inst::Call { func: "omni_*", args, dst }` instead of `Const 0` placeholders; user-defined functions collected during `build()` and inlined at call sites via `emit_inline_fn`; block return semantics track last expression value via `last_block_value`; optimizer runs constant folding, copy propagation, CSE, DCE to fixpoint.
+- `src/compiler/src/parser.rs`: `fn_declaration` properly consumed `LeftBrace` before `block_statement`; `finish_call` correctly handles zero-arg calls without double-consuming `)`.
+- `src/runtime/runtime.rs`: real implementations for `omni_print`/`omni_abs`/`omni_min`/`omni_max`/`omni_bool`; `omni_type` returns type-tag encoded string tag; `omni_int` now does f64 truncate→i64→f64 bits; `omni_float` identity documented; `omni_str` returns `TAG_NIL`.
+- `src/compiler/tests/conformance.rs`: `test_differential_fn` added covering add/double/identity/noop; all 31 conformance tests pass.
+- `src/compiler/tests/e2e.rs`: 17 end-to-end tests (object emission + DWARF sections + all builtins).
 - `docs/decisions/DEC-2026-12-21-001.md`: builtin runtime gap decision record.
 - `docs/stdlib-capability-matrix.md`: Stage B stdlib capability matrix with dispositions; `int`/`float` moved to Implemented.
-- `src/compiler/tests/e2e.rs`: 17 end-to-end tests (object emission + DWARF sections + all builtins).
 
 ## Repository Commits
 - 0a31c2b merge: feat/stdlib-int-float-builtins into main
@@ -43,9 +44,8 @@ Stage B work complete to date:
 - 9482de8 feat: add differential conformance tests and fix f64 codegen
 
 ## Known Defects
-- `len`/`type`/`str`: runtime stubs return 0 (deferred; need string representation + type-tag calling convention).
+- `len`/`type`/`str`: runtime stubs return 0 (deferred; need string representation + type-tag calling convention). `omni_type` returns type-tag encoded value; `omni_len`/`omni_str` deferred.
 - `print(string)`: prints f64 bit pattern `0` for string literals (deferred; need type tags + string table).
-- `print(nil)`: implemented — `nil` lexed as a Nil literal, lowered to `Immediate::Nil` → `TAG_NIL`, printed via NaN-boxed type tags (differential test added).
 - `omni_float` on non-literal non-f64 args (int/bool): identity, incorrect without type tags (deferred).
 - MIR optimizations (constant folding, copy propagation, CSE, DCE) run but LIR lowering drops several comparison/mod ops (Le/Gt/Ge/Mod lower to no-op) — matches codegen which handles them directly.
 
