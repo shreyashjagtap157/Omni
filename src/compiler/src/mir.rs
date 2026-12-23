@@ -256,6 +256,8 @@ pub struct MirBuilder {
     /// When the current block is finalized without an explicit return,
     /// this becomes the return value.
     last_block_value: Option<Value>,
+    /// Heap-allocated array handles created in this scope, dropped automatically at exit.
+    heap_arrays: Vec<Value>,
 }
 
 impl MirBuilder {
@@ -270,6 +272,7 @@ impl MirBuilder {
             loop_stack: Vec::new(),
             functions: HashMap::new(),
             last_block_value: None,
+            heap_arrays: Vec::new(),
         }
     }
 
@@ -335,8 +338,17 @@ impl MirBuilder {
         // Create final block only if the current block hasn't been finalized yet
         // (e.g. a Stmt::Return already terminated it).
         // The return value is the last expression value (if any).
-        if let Some(block_id) = &self.current_block {
-            if !self.blocks.contains_key(block_id) {
+        if let Some(block_id) = self.current_block.clone() {
+            if !self.blocks.contains_key(&block_id) {
+                let drops = std::mem::take(&mut self.heap_arrays);
+                for arr in drops {
+                    let tmp = self.next_reg();
+                    self.current_insts.push(Inst::Call {
+                        dst: tmp,
+                        func: "omni_drop_array".to_string(),
+                        args: vec![arr],
+                    });
+                }
                 let block = Block {
                     id: block_id.clone(),
                     insts: std::mem::take(&mut self.current_insts),
@@ -524,12 +536,16 @@ impl MirBuilder {
                 // `use` is a compile-time name binding; no MIR instruction is
                 // emitted. Real symbol resolution is deferred to codegen/link.
             }
-            Stmt::Fn { .. }
-            | Stmt::Struct { .. }
-            | Stmt::Enum { .. }
-            | Stmt::Trait { .. }
-            | Stmt::Impl { .. } => {
+            Stmt::Fn { .. } | Stmt::Struct { .. } | Stmt::Enum { .. } | Stmt::Trait { .. } => {
                 // Type-level declarations; no runtime instructions emitted here.
+            }
+            Stmt::Impl { target: _, methods } => {
+                for m in methods {
+                    if let Stmt::Fn { name, params, body } = m {
+                        self.functions
+                            .insert(name.clone(), (params.clone(), body.clone()));
+                    }
+                }
             }
             Stmt::For {
                 var,
@@ -896,6 +912,7 @@ impl MirBuilder {
                         args: vec![arr.clone(), val],
                     });
                 }
+                self.heap_arrays.push(arr.clone());
                 Ok(arr)
             }
             Expr::Index { target, index } => {
@@ -911,11 +928,14 @@ impl MirBuilder {
             }
             Expr::Match { scrutinee, arms } => {
                 let s_val = self.emit_expr(scrutinee)?;
-                let mut result = self.next_reg();
+                let result = self.next_reg();
                 self.current_insts.push(Inst::Const {
                     dst: result.clone(),
                     imm: Immediate::Nil,
                 });
+                let exit_block = format!("match_exit{}", self.block_ids);
+                self.block_ids += 1;
+
                 for (pat, body) in arms {
                     let p_val = self.emit_expr(pat)?;
                     let cond = self.next_reg();
@@ -924,10 +944,55 @@ impl MirBuilder {
                         lhs: s_val.clone(),
                         rhs: p_val,
                     });
+                    let arm_block = format!("match_arm{}", self.block_ids);
+                    self.block_ids += 1;
+                    let next_block = format!("match_next{}", self.block_ids);
+                    self.block_ids += 1;
+
+                    let parent_id = self.current_block.take().unwrap();
+                    let parent_obj = Block {
+                        id: parent_id.clone(),
+                        insts: std::mem::take(&mut self.current_insts),
+                        terminator: Some(Terminator::JumpIf {
+                            cond,
+                            then_target: arm_block.clone(),
+                            else_target: next_block.clone(),
+                        }),
+                    };
+                    self.blocks.insert(parent_id, parent_obj);
+
+                    self.current_block = Some(arm_block.clone());
+                    self.current_insts = Vec::new();
                     let b_val = self.emit_expr(body)?;
-                    let _ = cond;
-                    result = b_val;
+                    self.current_insts.push(Inst::Copy {
+                        dst: result.clone(),
+                        src: b_val,
+                    });
+                    let arm_obj = Block {
+                        id: arm_block.clone(),
+                        insts: std::mem::take(&mut self.current_insts),
+                        terminator: Some(Terminator::Jump {
+                            target: exit_block.clone(),
+                        }),
+                    };
+                    self.blocks.insert(arm_block, arm_obj);
+
+                    self.current_block = Some(next_block);
+                    self.current_insts = Vec::new();
                 }
+
+                let fallthrough_id = self.current_block.take().unwrap();
+                let fallthrough_obj = Block {
+                    id: fallthrough_id.clone(),
+                    insts: std::mem::take(&mut self.current_insts),
+                    terminator: Some(Terminator::Jump {
+                        target: exit_block.clone(),
+                    }),
+                };
+                self.blocks.insert(fallthrough_id, fallthrough_obj);
+
+                self.current_block = Some(exit_block);
+                self.current_insts = Vec::new();
                 Ok(result)
             }
             _ => Err("Unsupported expression".to_string()),
@@ -1013,6 +1078,54 @@ impl Default for MirBuilder {
 /// MIR Optimizations (Stage B).
 ///
 /// Runs constant folding, copy propagation, and dead code elimination to a
+/// Verify structural invariants of a `MirModule`:
+/// - `entry` block exists in `module.blocks`
+/// - Every basic block has a `Terminator`
+/// - Every jump target exists in `module.blocks`
+pub fn verify(module: &MirModule) -> Result<(), String> {
+    if !module.blocks.contains_key(&module.entry) {
+        return Err(format!(
+            "MIR verify: missing entry block '{}'",
+            module.entry
+        ));
+    }
+    for (id, block) in &module.blocks {
+        let term = block
+            .terminator
+            .as_ref()
+            .ok_or_else(|| format!("MIR verify: block '{id}' has no terminator"))?;
+        match term {
+            Terminator::Jump { target }
+            | Terminator::Break { target }
+            | Terminator::Continue { target } => {
+                if !module.blocks.contains_key(target) {
+                    return Err(format!(
+                        "MIR verify: block '{id}' jumps to missing target '{target}'"
+                    ));
+                }
+            }
+            Terminator::JumpIf {
+                then_target,
+                else_target,
+                ..
+            } => {
+                if !module.blocks.contains_key(then_target) {
+                    return Err(format!(
+                        "MIR verify: block '{id}' branches to missing then_target '{then_target}'"
+                    ));
+                }
+                if !module.blocks.contains_key(else_target) {
+                    return Err(format!(
+                        "MIR verify: block '{id}' branches to missing else_target '{else_target}'"
+                    ));
+                }
+            }
+            Terminator::Return { .. } | Terminator::Unreachable => {}
+        }
+    }
+    Ok(())
+}
+
 /// fixpoint. All passes are conservative: control-flow and side-effecting
 /// instructions are never removed or reordered.
 pub fn optimize(module: &mut MirModule) -> Result<(), String> {

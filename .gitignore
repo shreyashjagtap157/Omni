@@ -4,7 +4,9 @@ src/compiler/target/
 
 # Compiler-generated object files and executables
 *.o
-*.obj
+*.rcgu.o
+*.o
+*.rcgu.obj
 *.exe
 *.pdb
 *.rlib

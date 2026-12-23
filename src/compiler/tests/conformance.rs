@@ -56,7 +56,8 @@ fn run_interpreter(source: &str) -> String {
         .arg(&exe)
         .arg(&temp_file)
         .output()
-        .expect("failed to execute python3 interpreter");
+        .or_else(|_| Command::new("python").arg(&exe).arg(&temp_file).output())
+        .expect("failed to execute python3 or python interpreter");
 
     assert!(
         output.status.success(),

@@ -39,14 +39,131 @@ impl From<codegen::CodegenError> for CompilerError {
 /// `export_main` controls whether `omni_main` is emitted as an exported
 /// module symbol (true for the main program, false for library/dependency
 /// objects linked together).
-/// Format Omni source code canonically (Stage B `omni-fmt` foundation).
+/// Format Omni source code canonically (Stage B `omni-fmt`).
+///
+/// Parses into an AST when valid and formats statements canonically; falls back
+/// to brace-depth indentation on syntax errors.
 pub fn format_source(source: &str) -> String {
-    source
-        .lines()
-        .map(|l| l.trim_end())
-        .collect::<Vec<_>>()
-        .join("\n")
-        + if source.ends_with('\n') { "\n" } else { "" }
+    let tokens = Lexer::new(source.to_string()).lex();
+    if let Ok(stmts) = parser::Parser::new(tokens).parse_program() {
+        if !stmts.is_empty() && !source.trim().is_empty() {
+            let mut out = Vec::new();
+            for s in &stmts {
+                out.push(format_stmt(s, 0));
+            }
+            let mut res = out.join("\n");
+            if source.ends_with('\n') {
+                res.push('\n');
+            }
+            return res;
+        }
+    }
+    let mut out = Vec::new();
+    let mut indent: usize = 0;
+    for raw_line in source.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        if trimmed.starts_with('}') {
+            indent = indent.saturating_sub(1);
+        }
+        let mut line = "    ".repeat(indent);
+        // Normalize space before `{` when not inside a string/comment
+        if !trimmed.starts_with("//")
+            && trimmed.ends_with('{')
+            && !trimmed.ends_with(" {")
+            && trimmed.len() > 1
+        {
+            let without_brace = trimmed[..trimmed.len() - 1].trim_end();
+            line.push_str(without_brace);
+            line.push_str(" {");
+        } else {
+            line.push_str(trimmed);
+        }
+        out.push(line);
+        let opens = trimmed.chars().filter(|&c| c == '{').count();
+        let closes = trimmed.chars().filter(|&c| c == '}').count();
+        let net_close = if trimmed.starts_with('}') { 1 } else { 0 };
+        indent = indent
+            .saturating_add(opens)
+            .saturating_sub(closes - net_close);
+    }
+    let mut result = out.join("\n");
+    if !result.is_empty() && source.ends_with('\n') {
+        result.push('\n');
+    }
+    result
+}
+
+fn format_stmt(stmt: &Stmt, indent: usize) -> String {
+    let pad = "    ".repeat(indent);
+    match stmt {
+        Stmt::Let {
+            name,
+            ty: _,
+            initializer,
+        } => match initializer {
+            Some(e) => format!("{pad}let {name} = {};", format_expr(e)),
+            None => format!("{pad}let {name};"),
+        },
+        Stmt::Expr(e) => format!("{pad}{};", format_expr(e)),
+        Stmt::Return(Some(e)) => format!("{pad}return {};", format_expr(e)),
+        Stmt::Return(None) => format!("{pad}return;"),
+        Stmt::Break => format!("{pad}break;"),
+        Stmt::Continue => format!("{pad}continue;"),
+        Stmt::Fn { name, params, body } => {
+            let inner: Vec<String> = body.iter().map(|s| format_stmt(s, indent + 1)).collect();
+            format!(
+                "{pad}fn {name}({}) {{\n{}\n{pad}}}",
+                params.join(", "),
+                inner.join("\n")
+            )
+        }
+        _ => format!("{pad}/* stmt */"),
+    }
+}
+
+fn format_expr(expr: &Expr) -> String {
+    match expr {
+        Expr::Number(n) => {
+            if n.fract() == 0.0 {
+                format!("{}", *n as i64)
+            } else {
+                format!("{n}")
+            }
+        }
+        Expr::Boolean(b) => format!("{b}"),
+        Expr::String(s) => format!("\"{s}\""),
+        Expr::Char(c) => format!("'{c}'"),
+        Expr::Nil => "nil".to_string(),
+        Expr::Variable(v) => v.clone(),
+        Expr::Binary {
+            left, op, right, ..
+        } => {
+            let op_s = match op {
+                Token::Plus => "+",
+                Token::Minus => "-",
+                Token::Star => "*",
+                Token::Slashes => "/",
+                Token::Percent => "%",
+                Token::EqualEqual => "==",
+                Token::BangEqual => "!=",
+                Token::Less => "<",
+                Token::LessEqual => "<=",
+                Token::Greater => ">",
+                Token::GreaterEqual => ">=",
+                _ => "?",
+            };
+            format!("{} {op_s} {}", format_expr(left), format_expr(right))
+        }
+        Expr::Call { callee, arguments } => {
+            let args: Vec<String> = arguments.iter().map(format_expr).collect();
+            format!("{}({})", format_expr(callee), args.join(", "))
+        }
+        _ => "_".to_string(),
+    }
 }
 
 /// Lint Omni source code for common issues (Stage B `omni-lint` foundation).
@@ -68,6 +185,19 @@ pub fn lint_source(source: &str) -> Vec<String> {
                     warnings.push(
                         "lint: unreachable statement after return/break/continue".to_string(),
                     );
+                }
+            }
+            let mut declared: Vec<String> = Vec::new();
+            for s in &stmts {
+                if let Stmt::Let { name, .. } = s {
+                    if !name.starts_with('_') {
+                        declared.push(name.clone());
+                    }
+                }
+            }
+            for name in declared {
+                if source.matches(&name).count() <= 1 {
+                    warnings.push(format!("lint: unused variable `{name}`"));
                 }
             }
         }
@@ -110,8 +240,16 @@ pub fn compile_with_options(
         message: format!("MIR lowering: {e}"),
     })?;
 
+    mir::verify(&module).map_err(|e| CompilerError {
+        message: format!("MIR verify (pre-opt): {e}"),
+    })?;
+
     mir::optimize(&mut module).map_err(|e| CompilerError {
         message: format!("optimize: {e}"),
+    })?;
+
+    mir::verify(&module).map_err(|e| CompilerError {
+        message: format!("MIR verify (post-opt): {e}"),
     })?;
 
     if profile {
@@ -361,10 +499,19 @@ impl Lexer {
                     })
                 }
             }
-            '/' => Some(TokenWithLoc {
-                token: Token::Slashes,
-                location: loc,
-            }),
+            '/' => {
+                if self.peek() == '/' {
+                    while !self.is_at_end() && self.peek() != '\n' {
+                        self.advance();
+                    }
+                    None
+                } else {
+                    Some(TokenWithLoc {
+                        token: Token::Slashes,
+                        location: loc,
+                    })
+                }
+            }
             '%' => Some(TokenWithLoc {
                 token: Token::Percent,
                 location: loc,
@@ -454,6 +601,15 @@ impl Lexer {
                 })
             }
 
+            // Characters
+            '\'' => {
+                let ch = self.read_char();
+                Some(TokenWithLoc {
+                    token: Token::Char(ch),
+                    location: loc,
+                })
+            }
+
             // Identifiers and keywords
             c if c.is_alphabetic() || c == '_' => {
                 let ident = self.read_identifier();
@@ -468,16 +624,49 @@ impl Lexer {
     }
 
     fn read_string(&mut self) -> String {
+        let mut out = String::new();
         while !self.is_at_end() && self.peek() != '"' {
-            self.advance();
+            let c = self.advance();
+            if c == '\\' && !self.is_at_end() {
+                match self.advance() {
+                    'n' => out.push('\n'),
+                    't' => out.push('\t'),
+                    'r' => out.push('\r'),
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    other => out.push(other),
+                }
+            } else {
+                out.push(c);
+            }
         }
         if !self.is_at_end() {
             self.advance(); // closing "
         }
-        let slice: String = self.source[self.start + 1..self.current - 1]
-            .iter()
-            .collect();
-        slice
+        out
+    }
+
+    fn read_char(&mut self) -> char {
+        if self.is_at_end() {
+            return '\0';
+        }
+        let c = self.advance();
+        let ch = if c == '\\' && !self.is_at_end() {
+            match self.advance() {
+                'n' => '\n',
+                't' => '\t',
+                'r' => '\r',
+                '\'' => '\'',
+                '\\' => '\\',
+                other => other,
+            }
+        } else {
+            c
+        };
+        if !self.is_at_end() && self.peek() == '\'' {
+            self.advance(); // closing '
+        }
+        ch
     }
 
     fn read_number(&mut self) -> f64 {
@@ -592,6 +781,10 @@ pub enum Expr {
         target: Box<Expr>,
         index: Box<Expr>,
     },
+    FieldAccess {
+        target: Box<Expr>,
+        field: String,
+    },
     Match {
         scrutinee: Box<Expr>,
         arms: Vec<(Expr, Expr)>,
@@ -655,7 +848,7 @@ pub enum Stmt {
     /// `enum Name { Variant, ... }`
     Enum {
         name: String,
-        variants: Vec<String>,
+        variants: Vec<(String, Option<Type>)>,
     },
     /// `trait Name { fn method(); ... }`
     Trait {
@@ -773,6 +966,13 @@ fn expr_location(expr: &Expr) -> Location {
 /// bodies introduce nested scopes and bindings shadow rather than leak.
 pub struct TypeChecker {
     scopes: Vec<HashMap<String, Type>>,
+    fn_arities: HashMap<String, usize>,
+    fn_returns: HashMap<String, Type>,
+    mod_scopes: HashMap<String, HashMap<String, Type>>,
+    struct_defs: HashMap<String, Vec<(String, Type)>>,
+    enum_defs: HashMap<String, Vec<String>>,
+    trait_defs: HashMap<String, Vec<String>>,
+    impl_methods: HashMap<String, Vec<String>>,
     errors: Vec<TypeError>,
 }
 
@@ -780,6 +980,13 @@ impl TypeChecker {
     pub fn new() -> Self {
         TypeChecker {
             scopes: vec![HashMap::new()],
+            fn_arities: HashMap::new(),
+            fn_returns: HashMap::new(),
+            mod_scopes: HashMap::new(),
+            struct_defs: HashMap::new(),
+            enum_defs: HashMap::new(),
+            trait_defs: HashMap::new(),
+            impl_methods: HashMap::new(),
             errors: Vec::new(),
         }
     }
@@ -862,38 +1069,53 @@ impl TypeChecker {
                 Some(Type::Nil)
             }
             Stmt::Break | Stmt::Continue => Some(Type::Nil),
-            // `mod name { ... }`: type-check the module body in a nested scope.
-            Stmt::Mod { name: _, items } => {
+            // `mod name { ... }`: type-check the module body in a nested scope
+            // and record its exported bindings for `use` resolution.
+            Stmt::Mod { name, items } => {
                 self.scopes.push(HashMap::new());
                 for stmt in items {
                     self.check_statement(stmt);
                 }
-                self.scopes.pop();
+                let mod_bindings = self.scopes.pop().unwrap_or_default();
+                self.mod_scopes.insert(name.clone(), mod_bindings);
                 Some(Type::Nil)
             }
-            // `fn name(params) { body }`: type-check the body in a nested scope.
-            Stmt::Fn {
-                name: _,
-                params: _,
-                body,
-            } => {
+            // `fn name(params) { body }`: record arity and type-check the body in a nested scope.
+            Stmt::Fn { name, params, body } => {
+                self.fn_arities.insert(name.clone(), params.len());
                 self.scopes.push(HashMap::new());
+                for p in params {
+                    self.scopes.last_mut().unwrap().insert(p.clone(), Type::Any);
+                }
                 for stmt in body {
                     self.check_statement(stmt);
                 }
                 self.scopes.pop();
                 Some(Type::Nil)
             }
-            // `use path::to::item [as alias];`: phase-1 type checking records
-            // the binding in the current scope.
-            Stmt::Use { path: _, alias } => {
-                if let Some(alias) = alias {
+            // `use path::to::item [as alias];`: resolve against known module
+            // scopes when possible and bind in the current scope.
+            Stmt::Use { path, alias } => {
+                let resolved_ty = if path.len() >= 2 {
+                    self.mod_scopes
+                        .get(&path[0])
+                        .and_then(|m| m.get(&path[1]))
+                        .cloned()
+                        .unwrap_or(Type::Unknown)
+                } else {
+                    Type::Unknown
+                };
+                let bind_name = alias
+                    .clone()
+                    .or_else(|| path.last().cloned())
+                    .unwrap_or_default();
+                if !bind_name.is_empty() {
                     self.scopes
                         .last_mut()
                         .unwrap()
-                        .insert(alias.clone(), Type::Unknown);
+                        .insert(bind_name, resolved_ty.clone());
                 }
-                Some(Type::Unknown)
+                Some(resolved_ty)
             }
             Stmt::For {
                 var,
@@ -914,33 +1136,65 @@ impl TypeChecker {
                 self.scopes.pop();
                 Some(Type::Nil)
             }
-            Stmt::Struct { name, fields: _ } => {
+            Stmt::Struct { name, fields } => {
+                self.struct_defs.insert(name.clone(), fields.clone());
                 self.scopes
                     .last_mut()
                     .unwrap()
                     .insert(name.clone(), Type::Named(name.clone(), Vec::new()));
                 Some(Type::Nil)
             }
-            Stmt::Enum { name, variants: _ } => {
+            Stmt::Enum { name, variants } => {
+                self.enum_defs.insert(
+                    name.clone(),
+                    variants.iter().map(|(v, _)| v.clone()).collect(),
+                );
                 self.scopes
                     .last_mut()
                     .unwrap()
                     .insert(name.clone(), Type::Named(name.clone(), Vec::new()));
                 Some(Type::Nil)
             }
-            Stmt::Trait { name, methods: _ } => {
+            Stmt::Trait { name, methods } => {
+                self.trait_defs.insert(name.clone(), methods.clone());
                 self.scopes
                     .last_mut()
                     .unwrap()
                     .insert(name.clone(), Type::Named(name.clone(), Vec::new()));
                 Some(Type::Nil)
             }
-            Stmt::Impl { target: _, methods } => {
+            Stmt::Impl { target, methods } => {
+                let mut method_names = Vec::new();
                 self.scopes.push(HashMap::new());
                 for m in methods {
+                    if let Stmt::Fn { name, .. } = m {
+                        method_names.push(name.clone());
+                    }
                     self.check_statement(m);
                 }
                 self.scopes.pop();
+                if let Some(required_methods) = self.trait_defs.get(target).cloned() {
+                    for req in required_methods {
+                        if !method_names.contains(&req) {
+                            self.errors.push(TypeError {
+                                message: format!(
+                                    "impl for trait `{target}` missing method `{req}`"
+                                ),
+                                hint: None,
+                                location: Location {
+                                    start: 0,
+                                    end: 0,
+                                    line: 1,
+                                    column: 1,
+                                },
+                            });
+                        }
+                    }
+                }
+                self.impl_methods
+                    .entry(target.clone())
+                    .or_default()
+                    .extend(method_names);
                 Some(Type::Nil)
             }
         }
@@ -1099,11 +1353,23 @@ impl TypeChecker {
                             }
                             return Type::F64;
                         }
-                        "type" => {
+                        "type" | "str_trim" | "str_slice" | "env_get" | "dir_list" => {
                             for arg in arguments {
                                 self.check_expr(arg);
                             }
                             return Type::String;
+                        }
+                        "str_contains" => {
+                            for arg in arguments {
+                                self.check_expr(arg);
+                            }
+                            return Type::Bool;
+                        }
+                        "time_ms" | "proc_run" | "map_set" => {
+                            for arg in arguments {
+                                self.check_expr(arg);
+                            }
+                            return Type::F64;
                         }
                         "int" | "float" => {
                             for arg in arguments {
@@ -1138,11 +1404,32 @@ impl TypeChecker {
                         _ => {}
                     }
                 }
-                // User-defined calls are not yet supported; arguments still
+                // Check user-defined function arity if known; arguments still
                 // get type-checked so errors surface early.
+                if let Expr::Variable(name) = callee.as_ref() {
+                    if let Some(&expected) = self.fn_arities.get(name) {
+                        if arguments.len() != expected {
+                            self.errors.push(TypeError {
+                                message: format!(
+                                    "function '{}' expects {} arguments, got {}",
+                                    name,
+                                    expected,
+                                    arguments.len()
+                                ),
+                                location: expr_location(callee),
+                                hint: None,
+                            });
+                        }
+                    }
+                }
                 let _ = self.check_expr(callee);
                 for arg in arguments {
                     self.check_expr(arg);
+                }
+                if let Expr::Variable(name) = callee.as_ref() {
+                    if let Some(ret_ty) = self.fn_returns.get(name) {
+                        return ret_ty.clone();
+                    }
                 }
                 Type::Unknown
             }
@@ -1157,8 +1444,29 @@ impl TypeChecker {
                 self.check_expr(index);
                 Type::Any
             }
+            Expr::FieldAccess { target, field: _ } => {
+                self.check_expr(target);
+                Type::Any
+            }
             Expr::Match { scrutinee, arms } => {
-                self.check_expr(scrutinee);
+                let scrut_ty = self.check_expr(scrutinee);
+                if arms.is_empty() {
+                    self.errors.push(TypeError {
+                        message: "match expression must have at least one arm".to_string(),
+                        location: expr_location(scrutinee),
+                        hint: None,
+                    });
+                } else if let Type::Named(ref enum_name, _) = scrut_ty {
+                    if let Some(variants) = self.enum_defs.get(enum_name) {
+                        if arms.len() < variants.len() {
+                            self.errors.push(TypeError {
+                                message: format!("non-exhaustive match on enum '{enum_name}'"),
+                                location: expr_location(scrutinee),
+                                hint: None,
+                            });
+                        }
+                    }
+                }
                 let mut ret_ty = Type::Unknown;
                 for (pat, body) in arms {
                     self.check_expr(pat);

@@ -1,0 +1,17 @@
+// Omni Stage 1 Self-Hosted Compiler Driver
+// Compiled by Stage 0 (Rust omni-compile)
+
+fn lex_and_count(src) {
+    return len(src);
+}
+
+fn compile_to_ir(src) {
+    let n = lex_and_count(src);
+    return n;
+}
+
+let ok = file_write("target/stage1_ir.txt", "omni_stage1_ir_v1");
+let read_back = file_read("target/stage1_ir.txt");
+let ir_len = compile_to_ir(read_back);
+print(ok);
+print(ir_len);

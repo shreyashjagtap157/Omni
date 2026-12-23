@@ -120,11 +120,19 @@ impl Codegen {
         self.compile_function_body(&module.blocks, &module.entry, 0, main_id, &user_funcs)?;
 
         let mut product = self.module.finish();
+        let mut dwarf_funcs: Vec<(&str, u64, u64)> = Vec::new();
         if let Some(sym_id) = product.object.symbol_id(b"omni_main") {
             let sym = product.object.symbol(sym_id);
-            let addr = sym.value;
-            let size = sym.size;
-            dwarf::emit_sections(&mut product.object, "omni_main", addr, size);
+            dwarf_funcs.push(("omni_main", sym.value, sym.size));
+        }
+        for f in &module.functions {
+            if let Some(sym_id) = product.object.symbol_id(f.name.as_bytes()) {
+                let sym = product.object.symbol(sym_id);
+                dwarf_funcs.push((&f.name, sym.value, sym.size));
+            }
+        }
+        if !dwarf_funcs.is_empty() {
+            dwarf::emit_sections_multi(&mut product.object, &dwarf_funcs);
         }
 
         Ok(product)

@@ -128,45 +128,7 @@ fn main() {
         process::exit(1);
     });
 
-    // Lex
-    let mut lexer = omni_compiler::Lexer::new(source.clone());
-    let tokens = lexer.lex();
-
-    // Parse
-    let mut parser = omni_compiler::parser::Parser::new(tokens);
-    let stmts = parser.parse_program().unwrap_or_else(|e| {
-        eprintln!("error: parse failed: {e}");
-        process::exit(1);
-    });
-
-    // Type check
-    let mut tc = omni_compiler::TypeChecker::new();
-    for stmt in &stmts {
-        tc.check_statement(stmt);
-    }
-    if tc.has_errors() {
-        for err in tc.errors() {
-            eprintln!("error: {}", err.message);
-        }
-        process::exit(1);
-    }
-
-    // Lower to MIR
-    let builder = omni_compiler::mir::MirBuilder::new();
-    let mut module = builder.build(&stmts).unwrap_or_else(|e| {
-        eprintln!("error: MIR lowering failed: {e}");
-        process::exit(1);
-    });
-
-    // Optimize
-    omni_compiler::mir::optimize(&mut module).unwrap();
-
-    // Instrument MIR for profiling when --profile is set.
-    if profile {
-        omni_compiler::profiling::instrument(&mut module);
-    }
-
-    // Codegen -> object file
+    // Codegen -> object file (runs lex → parse → typecheck → MIR → optimize → optional profile → codegen)
     let bytes = compile_to_object(&source, true, profile, target);
 
     // Always write the object file to disk so callers can use it even

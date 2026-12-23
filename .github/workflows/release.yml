@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -17,6 +19,9 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
 
       - name: Build release binaries
         run: cargo build --release --bins
@@ -30,7 +35,24 @@ jobs:
           Copy-Item target/release/omni-fmt.exe dist/
           Copy-Item target/release/omni-lint.exe dist/
           Copy-Item target/release/omni-lsp.exe dist/
+          Copy-Item target/release/omni-doc.exe dist/
+          Copy-Item target/release/omni-test.exe dist/
           Get-FileHash dist/*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Out-File -Encoding ascii dist/SHA256SUMS.txt
+
+      - name: Generate SBOM (CycloneDX)
+        shell: pwsh
+        run: |
+          cargo metadata --format-version 1 --manifest-path src/compiler/Cargo.toml | Out-File -Encoding utf8 dist/sbom-cargo-metadata.json
+
+      - name: Sign checksums with Cosign (keyless)
+        shell: pwsh
+        run: |
+          cosign sign-blob --yes --output-signature dist/SHA256SUMS.txt.sig --output-certificate dist/SHA256SUMS.txt.pem dist/SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/*.exe'
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

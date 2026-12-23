@@ -18,12 +18,28 @@ pub enum LInst {
     Mul { dst: u32, lhs: u32, rhs: u32 },
     /// r = lhs / rhs (signed)
     Div { dst: u32, lhs: u32, rhs: u32 },
+    /// r = lhs % rhs
+    Mod { dst: u32, lhs: u32, rhs: u32 },
     /// r = lhs == rhs
     Eq { dst: u32, lhs: u32, rhs: u32 },
     /// r = lhs != rhs
     Ne { dst: u32, lhs: u32, rhs: u32 },
     /// r = lhs < rhs (signed)
     Lt { dst: u32, lhs: u32, rhs: u32 },
+    /// r = lhs <= rhs
+    Le { dst: u32, lhs: u32, rhs: u32 },
+    /// r = lhs > rhs
+    Gt { dst: u32, lhs: u32, rhs: u32 },
+    /// r = lhs >= rhs
+    Ge { dst: u32, lhs: u32, rhs: u32 },
+    /// r = func(args...)
+    Call {
+        dst: u32,
+        func: String,
+        args: Vec<u32>,
+    },
+    /// r = src
+    Copy { dst: u32, src: u32 },
     /// r = -src
     Neg { dst: u32, src: u32 },
     /// r = (src == 0) ? 1 : 0
@@ -255,18 +271,78 @@ fn lower_inst(inst: &crate::mir::Inst, next_reg: &mut u32) -> Result<Vec<LInst>,
         // Pure control-flow / bookkeeping: no LIR instruction emitted here,
         // handled at the terminator level.
         crate::mir::Inst::Bind { .. }
-        | crate::mir::Inst::Copy { .. }
         | crate::mir::Inst::LoadLocal { .. }
         | crate::mir::Inst::Jump { .. }
         | crate::mir::Inst::JumpIfFalse { .. }
         | crate::mir::Inst::JumpIfTrue { .. }
-        | crate::mir::Inst::Call { .. }
         | crate::mir::Inst::Return { .. }
         | crate::mir::Inst::Phi { .. } => Vec::new(),
-        crate::mir::Inst::Mod { .. } => Vec::new(),
-        crate::mir::Inst::Le { .. } => Vec::new(),
-        crate::mir::Inst::Gt { .. } => Vec::new(),
-        crate::mir::Inst::Ge { .. } => Vec::new(),
+        crate::mir::Inst::Copy { dst, src } => {
+            let mut insts = Vec::new();
+            let src = materialize(src, next_reg, &mut insts)?;
+            insts.push(LInst::Copy {
+                dst: reg_of(dst)?,
+                src,
+            });
+            insts
+        }
+        crate::mir::Inst::Call { dst, func, args } => {
+            let mut insts = Vec::new();
+            let mut arg_regs = Vec::with_capacity(args.len());
+            for a in args {
+                arg_regs.push(materialize(a, next_reg, &mut insts)?);
+            }
+            insts.push(LInst::Call {
+                dst: reg_of(dst)?,
+                func: func.clone(),
+                args: arg_regs,
+            });
+            insts
+        }
+        crate::mir::Inst::Mod { dst, lhs, rhs } => {
+            let mut insts = Vec::new();
+            let lhs = materialize(lhs, next_reg, &mut insts)?;
+            let rhs = materialize(rhs, next_reg, &mut insts)?;
+            insts.push(LInst::Mod {
+                dst: reg_of(dst)?,
+                lhs,
+                rhs,
+            });
+            insts
+        }
+        crate::mir::Inst::Le { dst, lhs, rhs } => {
+            let mut insts = Vec::new();
+            let lhs = materialize(lhs, next_reg, &mut insts)?;
+            let rhs = materialize(rhs, next_reg, &mut insts)?;
+            insts.push(LInst::Le {
+                dst: reg_of(dst)?,
+                lhs,
+                rhs,
+            });
+            insts
+        }
+        crate::mir::Inst::Gt { dst, lhs, rhs } => {
+            let mut insts = Vec::new();
+            let lhs = materialize(lhs, next_reg, &mut insts)?;
+            let rhs = materialize(rhs, next_reg, &mut insts)?;
+            insts.push(LInst::Gt {
+                dst: reg_of(dst)?,
+                lhs,
+                rhs,
+            });
+            insts
+        }
+        crate::mir::Inst::Ge { dst, lhs, rhs } => {
+            let mut insts = Vec::new();
+            let lhs = materialize(lhs, next_reg, &mut insts)?;
+            let rhs = materialize(rhs, next_reg, &mut insts)?;
+            insts.push(LInst::Ge {
+                dst: reg_of(dst)?,
+                lhs,
+                rhs,
+            });
+            insts
+        }
     })
 }
 
@@ -311,6 +387,7 @@ fn imm_as_i64(imm: &crate::mir::Immediate) -> Result<i64, String> {
         crate::mir::Immediate::F32(n) => Ok(*n as i64),
         crate::mir::Immediate::Bool(b) => Ok(if *b { 1 } else { 0 }),
         crate::mir::Immediate::Nil => Ok(0),
+        crate::mir::Immediate::String(_) => Ok(0),
         _ => Err(format!("cannot fold immediate {:?} to i64", imm)),
     }
 }

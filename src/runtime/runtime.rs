@@ -77,6 +77,81 @@ pub extern "C" fn omni_str_concat(a: i64, b: i64) -> i64 {
 }
 
 #[no_mangle]
+pub extern "C" fn omni_str_trim(s: i64) -> i64 {
+    let text = value_to_string(s as u64);
+    alloc_heap_string(text.trim().to_string())
+}
+
+#[no_mangle]
+pub extern "C" fn omni_str_contains(haystack: i64, needle: i64) -> i64 {
+    let h = value_to_string(haystack as u64);
+    let n = value_to_string(needle as u64);
+    if h.contains(&n) {
+        TAG_BOOL_TRUE as i64
+    } else {
+        TAG_BOOL_FALSE as i64
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn omni_str_slice(s: i64, start: i64, end: i64) -> i64 {
+    let text = value_to_string(s as u64);
+    let st = (f64::from_bits(start as u64) as usize).min(text.len());
+    let en = (f64::from_bits(end as u64) as usize).min(text.len());
+    let sliced: String = text.chars().skip(st).take(en.saturating_sub(st)).collect();
+    alloc_heap_string(sliced)
+}
+
+const TAG_MAP_PREFIX: u64 = 0x7FF3_0000_0000_0000;
+static HEAP_MAPS: OnceLock<Mutex<Vec<HashMap<String, i64>>>> = OnceLock::new();
+
+fn maps_lock() -> MutexGuard<'static, Vec<HashMap<String, i64>>> {
+    HEAP_MAPS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("heap maps lock poisoned")
+}
+
+#[no_mangle]
+pub extern "C" fn omni_map_new() -> i64 {
+    let mut maps = maps_lock();
+    let idx = maps.len() as u64;
+    maps.push(HashMap::new());
+    (TAG_MAP_PREFIX | idx) as i64
+}
+
+#[no_mangle]
+pub extern "C" fn omni_map_set(m: i64, k: i64, v: i64) -> i64 {
+    let bits = m as u64;
+    if (bits & 0xFFFF_0000_0000_0000) == TAG_MAP_PREFIX {
+        let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+        let key = value_to_string(k as u64);
+        let mut maps = maps_lock();
+        if let Some(map) = maps.get_mut(idx) {
+            map.insert(key, v);
+            return (map.len() as f64).to_bits() as i64;
+        }
+    }
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn omni_map_get(m: i64, k: i64) -> i64 {
+    let bits = m as u64;
+    if (bits & 0xFFFF_0000_0000_0000) == TAG_MAP_PREFIX {
+        let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+        let key = value_to_string(k as u64);
+        let maps = maps_lock();
+        if let Some(map) = maps.get(idx) {
+            if let Some(&val) = map.get(&key) {
+                return val;
+            }
+        }
+    }
+    TAG_NIL as i64
+}
+
+#[no_mangle]
 pub extern "C" fn omni_file_write(path: i64, content: i64) -> i64 {
     let p = value_to_string(path as u64);
     let c = value_to_string(content as u64);
@@ -94,6 +169,159 @@ pub extern "C" fn omni_file_read(path: i64) -> i64 {
         Ok(s) => alloc_heap_string(s),
         Err(_) => TAG_NIL as i64,
     }
+}
+
+#[no_mangle]
+pub extern "C" fn omni_env_get(key: i64) -> i64 {
+    let k = value_to_string(key as u64);
+    match std::env::var(&k) {
+        Ok(v) => alloc_heap_string(v),
+        Err(_) => TAG_NIL as i64,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn omni_time_ms() -> i64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as f64)
+        .unwrap_or(0.0);
+    ms.to_bits() as i64
+}
+
+#[no_mangle]
+pub extern "C" fn omni_dir_list(path: i64) -> i64 {
+    let p = value_to_string(path as u64);
+    match std::fs::read_dir(&p) {
+        Ok(entries) => {
+            let names: Vec<String> = entries
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect();
+            alloc_heap_string(names.join("\n"))
+        }
+        Err(_) => TAG_NIL as i64,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn omni_proc_run(cmd: i64) -> i64 {
+    let c = value_to_string(cmd as u64);
+    let mut parts = c.split_whitespace();
+    let Some(prog) = parts.next() else {
+        return TAG_NIL as i64;
+    };
+    match std::process::Command::new(prog).args(parts).status() {
+        Ok(status) => (status.code().unwrap_or(-1) as f64).to_bits() as i64,
+        Err(_) => TAG_NIL as i64,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn omni_env_args() -> i64 {
+    let args: Vec<String> = std::env::args().collect();
+    alloc_heap_string(args.join("\n"))
+}
+
+const TAG_SET_PREFIX: u64 = 0x7FF4_0000_0000_0000;
+static HEAP_SETS: OnceLock<Mutex<Vec<std::collections::HashSet<String>>>> = OnceLock::new();
+
+fn sets_lock() -> MutexGuard<'static, Vec<std::collections::HashSet<String>>> {
+    HEAP_SETS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("heap sets lock poisoned")
+}
+
+#[no_mangle]
+pub extern "C" fn omni_set_new() -> i64 {
+    let mut sets = sets_lock();
+    let idx = sets.len() as u64;
+    sets.push(std::collections::HashSet::new());
+    (TAG_SET_PREFIX | idx) as i64
+}
+
+#[no_mangle]
+pub extern "C" fn omni_set_insert(s: i64, val: i64) -> i64 {
+    let bits = s as u64;
+    if (bits & 0xFFFF_0000_0000_0000) == TAG_SET_PREFIX {
+        let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+        let item = value_to_string(val as u64);
+        let mut sets = sets_lock();
+        if let Some(set) = sets.get_mut(idx) {
+            return if set.insert(item) {
+                TAG_BOOL_TRUE as i64
+            } else {
+                TAG_BOOL_FALSE as i64
+            };
+        }
+    }
+    TAG_BOOL_FALSE as i64
+}
+
+
+#[no_mangle]
+pub extern "C" fn omni_set_contains(s: i64, val: i64) -> i64 {
+    let bits = s as u64;
+    if (bits & 0xFFFF_0000_0000_0000) == TAG_SET_PREFIX {
+        let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+        let item = value_to_string(val as u64);
+        let sets = sets_lock();
+        if let Some(set) = sets.get(idx) {
+            return if set.contains(&item) {
+                TAG_BOOL_TRUE as i64
+            } else {
+                TAG_BOOL_FALSE as i64
+            };
+        }
+    }
+    TAG_BOOL_FALSE as i64
+}
+
+
+static ATOMICS: OnceLock<Mutex<Vec<std::sync::atomic::AtomicI64>>> = OnceLock::new();
+
+fn atomics_lock() -> MutexGuard<'static, Vec<std::sync::atomic::AtomicI64>> {
+    ATOMICS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("atomics lock poisoned")
+}
+
+#[no_mangle]
+pub extern "C" fn omni_atomic_new(init: i64) -> i64 {
+    let mut atomics = atomics_lock();
+    let idx = atomics.len() as f64;
+    atomics.push(std::sync::atomic::AtomicI64::new(init));
+    idx.to_bits() as i64
+}
+
+#[no_mangle]
+pub extern "C" fn omni_atomic_load(handle: i64) -> i64 {
+    let idx = f64::from_bits(handle as u64) as usize;
+    let atomics = atomics_lock();
+    atomics
+        .get(idx)
+        .map(|a| a.load(std::sync::atomic::Ordering::SeqCst))
+        .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn omni_atomic_add(handle: i64, delta: i64) -> i64 {
+    let idx = f64::from_bits(handle as u64) as usize;
+    let atomics = atomics_lock();
+    atomics
+        .get(idx)
+        .map(|a| a.fetch_add(delta, std::sync::atomic::Ordering::SeqCst))
+        .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn omni_sleep_ms(ms: i64) -> i64 {
+    let dur = f64::from_bits(ms as u64).max(0.0) as u64;
+    std::thread::sleep(std::time::Duration::from_millis(dur));
+    0
 }
 
 static TCP_STREAMS: OnceLock<Mutex<Vec<std::net::TcpStream>>> = OnceLock::new();
@@ -456,4 +684,265 @@ pub extern "C" fn omni_max(a: i64, b: i64) -> i64 {
     let fa = f64::from_bits(a as u64);
     let fb = f64::from_bits(b as u64);
     fa.max(fb).to_bits() as i64
+}
+
+static MUTEXES: OnceLock<Mutex<Vec<std::sync::Arc<Mutex<i64>>>>> = OnceLock::new();
+
+#[no_mangle]
+pub extern "C" fn omni_mutex_new(initial: i64) -> i64 {
+    let mut list = MUTEXES
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("mutex pool poisoned");
+    let id = list.len() as f64;
+    list.push(std::sync::Arc::new(Mutex::new(initial)));
+    id.to_bits() as i64
+}
+
+#[no_mangle]
+pub extern "C" fn omni_mutex_get(handle: i64) -> i64 {
+    let idx = f64::from_bits(handle as u64) as usize;
+    let list = MUTEXES
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("mutex pool poisoned");
+    list.get(idx)
+        .and_then(|m| m.lock().ok().map(|g| *g))
+        .unwrap_or(TAG_NIL as i64)
+}
+
+#[no_mangle]
+pub extern "C" fn omni_mutex_set(handle: i64, val: i64) -> i64 {
+    let idx = f64::from_bits(handle as u64) as usize;
+    let list = MUTEXES
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("mutex pool poisoned");
+    if let Some(m) = list.get(idx) {
+        if let Ok(mut g) = m.lock() {
+            *g = val;
+            return TAG_BOOL_TRUE as i64;
+        }
+    }
+    TAG_BOOL_FALSE as i64
+}
+
+
+static UDP_SOCKETS: OnceLock<Mutex<Vec<std::net::UdpSocket>>> = OnceLock::new();
+
+#[no_mangle]
+pub extern "C" fn omni_udp_bind(addr: i64) -> i64 {
+    let a = value_to_string(addr as u64);
+    match std::net::UdpSocket::bind(&a) {
+        Ok(sock) => {
+            let mut list = UDP_SOCKETS
+                .get_or_init(|| Mutex::new(Vec::new()))
+                .lock()
+                .expect("udp pool poisoned");
+            let id = list.len() as f64;
+            list.push(sock);
+            id.to_bits() as i64
+        }
+        Err(_) => TAG_NIL as i64,
+    }
+}
+
+static THREADS: OnceLock<Mutex<Vec<Option<std::thread::JoinHandle<i64>>>>> = OnceLock::new();
+
+#[no_mangle]
+pub extern "C" fn omni_thread_spawn(val: i64) -> i64 {
+    let mut list = THREADS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("thread pool poisoned");
+    let handle = std::thread::spawn(move || val);
+    let id = list.len() as f64;
+    list.push(Some(handle));
+    id.to_bits() as i64
+}
+
+#[no_mangle]
+pub extern "C" fn omni_thread_join(handle: i64) -> i64 {
+    let idx = f64::from_bits(handle as u64) as usize;
+    let join_handle = {
+        let mut list = THREADS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .expect("thread pool poisoned");
+        list.get_mut(idx).and_then(|slot| slot.take())
+    };
+    match join_handle {
+        Some(h) => h.join().unwrap_or(TAG_NIL as i64),
+        None => TAG_NIL as i64,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn omni_drop_array(arr: i64) -> i64 {
+    let bits = arr as u64;
+    if (bits & 0xFFFF_0000_0000_0000) == TAG_ARRAY_PREFIX {
+        let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+        let mut arrays = arrays_lock();
+        if let Some(v) = arrays.get_mut(idx) {
+            v.clear();
+            v.shrink_to_fit();
+            return TAG_BOOL_TRUE as i64;
+        }
+    }
+    TAG_BOOL_FALSE as i64
+}
+
+
+#[no_mangle]
+pub extern "C" fn omni_drop_string(s: i64) -> i64 {
+    let bits = s as u64;
+    if is_heap_string(bits) {
+        let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+        let mut strs = strings_lock();
+        if let Some(st) = strs.get_mut(idx) {
+            st.clear();
+            st.shrink_to_fit();
+            return TAG_BOOL_TRUE as i64;
+        }
+    }
+    TAG_BOOL_FALSE as i64
+}
+
+
+const TAG_RESULT_OK: u64 = 0x7FF3_0000_0000_0000;
+const TAG_RESULT_ERR: u64 = 0x7FF4_0000_0000_0000;
+
+static RESULT_VALS: OnceLock<Mutex<Vec<i64>>> = OnceLock::new();
+
+#[no_mangle]
+pub extern "C" fn omni_ok(val: i64) -> i64 {
+    let mut list = RESULT_VALS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("result pool poisoned");
+    let idx = list.len() as u64;
+    list.push(val);
+    (TAG_RESULT_OK | idx) as i64
+}
+
+#[no_mangle]
+pub extern "C" fn omni_err(val: i64) -> i64 {
+    let mut list = RESULT_VALS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("result pool poisoned");
+    let idx = list.len() as u64;
+    list.push(val);
+    (TAG_RESULT_ERR | idx) as i64
+}
+
+#[no_mangle]
+pub extern "C" fn omni_is_ok(res: i64) -> i64 {
+    if ((res as u64) & 0xFFFF_0000_0000_0000) == TAG_RESULT_OK {
+        TAG_BOOL_TRUE as i64
+    } else {
+        TAG_BOOL_FALSE as i64
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn omni_unwrap(res: i64) -> i64 {
+    let bits = res as u64;
+    let tag = bits & 0xFFFF_0000_0000_0000;
+    if tag == TAG_RESULT_OK || tag == TAG_RESULT_ERR {
+        let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+        let list = RESULT_VALS
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .expect("result pool poisoned");
+        return list.get(idx).copied().unwrap_or(TAG_NIL as i64);
+    }
+    TAG_NIL as i64
+}
+
+type ChannelPair = (
+    std::sync::mpsc::Sender<i64>,
+    Mutex<std::sync::mpsc::Receiver<i64>>,
+);
+static CHANNELS: OnceLock<Mutex<Vec<ChannelPair>>> = OnceLock::new();
+
+#[no_mangle]
+pub extern "C" fn omni_channel_new() -> i64 {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut list = CHANNELS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("channel pool poisoned");
+    let id = list.len() as f64;
+    list.push((tx, Mutex::new(rx)));
+    id.to_bits() as i64
+}
+
+#[no_mangle]
+pub extern "C" fn omni_channel_send(handle: i64, val: i64) -> i64 {
+    let idx = f64::from_bits(handle as u64) as usize;
+    let list = CHANNELS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("channel pool poisoned");
+    if let Some((tx, _)) = list.get(idx) {
+        if tx.send(val).is_ok() {
+            return TAG_BOOL_TRUE as i64;
+        }
+    }
+    TAG_BOOL_FALSE as i64
+}
+
+#[no_mangle]
+pub extern "C" fn omni_channel_recv(handle: i64) -> i64 {
+    let idx = f64::from_bits(handle as u64) as usize;
+    let list = CHANNELS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("channel pool poisoned");
+    if let Some((_, rx)) = list.get(idx) {
+        if let Ok(guard) = rx.lock() {
+            if let Ok(v) = guard.recv() {
+                return v;
+            }
+        }
+    }
+    TAG_NIL as i64
+}
+
+static ITERATORS: OnceLock<Mutex<Vec<(Vec<i64>, usize)>>> = OnceLock::new();
+
+#[no_mangle]
+pub extern "C" fn omni_iter_new(arr: i64) -> i64 {
+    let bits = arr as u64;
+    let items = if (bits & 0xFFFF_0000_0000_0000) == TAG_ARRAY_PREFIX {
+        let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+        arrays_lock().get(idx).cloned().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let mut iters = ITERATORS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("iterator pool poisoned");
+    let id = iters.len() as f64;
+    iters.push((items, 0));
+    id.to_bits() as i64
+}
+
+#[no_mangle]
+pub extern "C" fn omni_iter_next(handle: i64) -> i64 {
+    let idx = f64::from_bits(handle as u64) as usize;
+    let mut iters = ITERATORS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("iterator pool poisoned");
+    if let Some((items, pos)) = iters.get_mut(idx) {
+        if *pos < items.len() {
+            let v = items[*pos];
+            *pos += 1;
+            return v;
+        }
+    }
+    TAG_NIL as i64
 }

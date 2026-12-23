@@ -195,6 +195,7 @@ struct StrOffsets {
     comp_dir: u32,
 }
 
+#[allow(dead_code)]
 fn build_debug_str() -> (Vec<u8>, StrOffsets) {
     let mut strs = Vec::new();
     add_string(&mut strs, ""); // offset 0: empty
@@ -217,11 +218,31 @@ fn build_debug_str() -> (Vec<u8>, StrOffsets) {
 /// Returns the section ids created, in order (info, abbrev, str).
 pub fn emit_sections(
     object: &mut Object,
-    _func_name: &str,
+    func_name: &str,
     func_addr: u64,
     func_size: u64,
 ) -> (SectionId, SectionId, SectionId) {
-    let (str_bytes, offsets) = build_debug_str();
+    emit_sections_multi(object, &[(func_name, func_addr, func_size)])
+}
+
+/// Attach `.debug_info`, `.debug_abbrev`, `.debug_str`, and `.debug_line`
+/// sections to `object` for multiple compiled functions.
+pub fn emit_sections_multi(
+    object: &mut Object,
+    funcs: &[(&str, u64, u64)],
+) -> (SectionId, SectionId, SectionId) {
+    let (func_name, func_addr, func_size) = funcs.first().copied().unwrap_or(("omni_main", 0, 0));
+    let mut strs = Vec::new();
+    add_string(&mut strs, "");
+    let producer = add_string(&mut strs, "Omni compiler 0.1.0-alpha");
+    let name = add_string(&mut strs, func_name);
+    let comp_dir = add_string(&mut strs, ".");
+    let offsets = StrOffsets {
+        producer,
+        name,
+        comp_dir,
+    };
+    let str_bytes = strs;
     let abbrev_bytes = build_debug_abbrev();
     let info_bytes = build_debug_info(
         0, // .debug_abbrev is added first, so its table starts at offset 0
@@ -244,6 +265,30 @@ pub fn emit_sections(
         SectionKind::DebugString,
     );
     object.append_section_data(str_id, &str_bytes, 1);
+
+    // DWARF v4 .debug_line program mapping func_addr -> line 1
+    let mut line_bytes: Vec<u8> = vec![
+        0x00, 0x00, 0x00, 0x00, // unit_length (patched below)
+        0x04, 0x00, // version 4
+        0x14, 0x00, 0x00, 0x00, // header_length (20 bytes)
+        0x01, // minimum_instruction_length
+        0x01, // maximum_operations_per_instruction
+        0x01, // default_is_stmt
+        0xfb, // line_base (-5)
+        0x0e, // line_range (14)
+        0x0d, // opcode_base (13)
+        0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1,    // standard_opcode_lengths
+        0x00, // include_directories (empty)
+        0x00, // file_names (empty)
+    ];
+    line_bytes.extend_from_slice(&[0x00, 0x09, 0x02]); // DW_LNE_set_address
+    line_bytes.extend_from_slice(&func_addr.to_le_bytes());
+    line_bytes.push(0x01); // DW_LNS_copy
+    line_bytes.extend_from_slice(&[0x00, 0x01, 0x01]); // DW_LNE_end_sequence
+    let line_len = (line_bytes.len() - 4) as u32;
+    line_bytes[0..4].copy_from_slice(&line_len.to_le_bytes());
+    let line_id = object.add_section(b"".to_vec(), b".debug_line".to_vec(), SectionKind::Debug);
+    object.append_section_data(line_id, &line_bytes, 1);
 
     (info_id, abbrev_id, str_id)
 }

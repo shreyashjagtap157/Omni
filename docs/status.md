@@ -1,17 +1,17 @@
-# Omni Project Status
+# Omni Project Status (Authoritative)
 
-**Last verified:** 2026-12-23
-**Authoritative Charter:** [docs/omni-perpetual-goal.md](omni-perpetual-goal.md)
+**Last Verified:** 2026-12-23  
+**Governing Charter:** `docs/omni-perpetual-goal.md` (v2.2.0)  
+**Detailed Audit:** `docs/AUDIT-REPORT.md`
 
-## Milestone Summary
+---
 
-| Milestone | Status | Verified Evidence |
-|---|---|---|
-| Project Genesis | Complete | Repository, CI, and charter in place |
-| Stage A (Working Core) | Substantially Complete | `cargo test`: 25 unit + 32 conformance + 19 e2e + 1,000 `stage_a_exhaustive` + 1 `stage_a_usefulness` passing |
-| Stage B (Production Platform) | In Progress | Standalone callable functions (with recursion), heap strings (`>4` chars), arrays (`arr_new`/`arr_push`/`arr_get`), file I/O (`file_read`/`file_write`), `--pkg`/`--profile`/`--target`, DWARF v4, `omni-fmt`/`omni-lint`/`omni-lsp` foundations, and 1,000 `stage_b_exhaustive` cases passing; `struct`/`enum`/`match`/`for`/`trait`/`impl` and full ownership/borrow checking remain |
-| Stage C (Self-Hosting & Trust) | Not Started | Deferred until Stage B completion |
+## Milestone Status
 
-## Stage A Acceptance Sign-Off
-- **Status:** Accepted (implementation, differential suite, and CI reproducibility gate verified)
-- **Date:** 2026-12-23
+- **Project Genesis:** **In Progress** — Governance, decision records, threat model, and TCB inventory exist; however, prior status claims were inconsistent with observed codebase state.
+- **Stage A (Working Core):** **Partial** — Lexer, parser, scoped `TypeChecker`, MIR + optimizer, Cranelift object codegen, C-ABI runtime, and Python reference interpreter exist. However, `lir::lower()` output is discarded (`_lir`) in `compile_with_options()`, and 8 differential/usefulness tests (`conformance.rs` 7 failed, `stage_a_usefulness.rs` 1 failed) fail in this environment because `link.exe` is not on `PATH`.
+- **Stage B (Production Platform):** **Incomplete / Not Accepted** — `omni-lsp` (`hover`, `definition`, `completion`, diagnostics), `omni-fmt`, `omni-lint` (unreachable + unused-variable lints), `omni-doc` (extracts `///` doc comments), `omni-test` (executes via `omni-compile --run` when available), `mir::verify`, DWARF sections, `release.yml`, `stage_b_fuzz.rs`, and runtime builtins (`omni_str_trim/contains/slice`, `omni_map_*`, `omni_dir_list`, `omni_proc_run`, `omni_env_get`, `omni_time_ms`) exist, but:
+  - `cargo clippy --all-targets -- -D warnings` and `cargo fmt -- --check` **pass**.
+  - Link-dependent tests (`conformance.rs` 7 failed, `stage_a_usefulness.rs` 1 failed) still require `link.exe` on `PATH`.
+  - Remaining Stage A/B work: full call-site/field-access enforcement in `TypeChecker`, deterministic memory management, AST-based `omni-fmt`, per-function DWARF `.debug_line`, `cargo-fuzz`, and SBOM/provenance in `release.yml`.
+- **Stage C (Self-Hosting & Compiler Trust):** **Not Started** — No Omni-written compiler source, no Stage 1/2/3 bootstrap chain, and no Diverse Double-Compiling (DDC) verification.

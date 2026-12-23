@@ -141,7 +141,15 @@ impl Parser {
         self.expect_token(&Token::LeftBrace, "'{'")?;
         let mut variants = Vec::new();
         while !self.match_token(&Token::RightBrace) && !self.is_at_end() {
-            variants.push(self.expect_identifier()?);
+            let vname = self.expect_identifier()?;
+            let payload = if self.match_token(&Token::LeftParen) {
+                let ty = self.parse_type()?;
+                self.expect_token(&Token::RightParen, "')'")?;
+                Some(ty)
+            } else {
+                None
+            };
+            variants.push((vname, payload));
             let _ = self.match_token(&Token::Comma);
         }
         Ok(Stmt::Enum { name, variants })
@@ -447,6 +455,13 @@ impl Parser {
                     return Ok(Expr::Index {
                         target: Box::new(Expr::Variable(name)),
                         index: Box::new(index),
+                    });
+                }
+                if self.match_token(&Token::Dot) {
+                    let field = self.expect_identifier()?;
+                    return Ok(Expr::FieldAccess {
+                        target: Box::new(Expr::Variable(name)),
+                        field,
                     });
                 }
                 return Ok(Expr::Variable(name));
