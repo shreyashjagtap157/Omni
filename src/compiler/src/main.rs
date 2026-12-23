@@ -247,27 +247,38 @@ fn main() {
         };
         let pid = std::process::id();
         let n = LINK_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let runtime_obj = env::temp_dir().join(format!("omni_runtime_{pid}_{n}.obj"));
+        let runtime_obj = env::temp_dir().join("omni_runtime_cached.obj");
         let runtime_src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("..")
             .join("src")
             .join("runtime")
             .join("runtime.rs");
-        let rustc = Command::new("rustc")
-            .arg("--crate-type=lib")
-            .arg("--emit=obj")
-            .arg("-o")
-            .arg(&runtime_obj)
-            .arg(&runtime_src)
-            .output()
-            .expect("failed to run rustc for runtime");
-        if !rustc.status.success() {
-            eprintln!(
-                "error: failed to compile runtime: {}",
-                String::from_utf8_lossy(&rustc.stderr)
-            );
-            process::exit(1);
+        let runtime_needs_rebuild = match (fs::metadata(&runtime_obj), fs::metadata(&runtime_src)) {
+            (Ok(obj_m), Ok(src_m)) => obj_m
+                .modified()
+                .ok()
+                .zip(src_m.modified().ok())
+                .map(|(o, s)| s > o)
+                .unwrap_or(true),
+            _ => true,
+        };
+        if runtime_needs_rebuild {
+            let rustc = Command::new("rustc")
+                .arg("--crate-type=lib")
+                .arg("--emit=obj")
+                .arg("-o")
+                .arg(&runtime_obj)
+                .arg(&runtime_src)
+                .output()
+                .expect("failed to run rustc for runtime");
+            if !rustc.status.success() {
+                eprintln!(
+                    "error: failed to compile runtime: {}",
+                    String::from_utf8_lossy(&rustc.stderr)
+                );
+                process::exit(1);
+            }
         }
 
         // Use rustc as the linker driver so Rust std (used by the runtime's

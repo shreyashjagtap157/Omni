@@ -79,8 +79,6 @@ pub extern "C" fn omni_str_concat(a: i64, b: i64) -> i64 {
 fn value_to_string(bits: u64) -> String {
     if is_heap_string(bits) {
         get_heap_string(bits)
-    } else if is_heap_string(bits) {
-        println!("{}", get_heap_string(bits));
     } else if is_packed_string(bits) {
         string_chars(bits)
     } else if bits == TAG_BOOL_TRUE {
@@ -264,8 +262,6 @@ pub extern "C" fn omni_type(v: i64) -> i64 {
         pack_string_rust("bool")
     } else if bits == TAG_NIL {
         pack_string_rust("nil")
-    } else if is_heap_string(bits) {
-        println!("{}", get_heap_string(bits));
     } else if is_packed_string(bits) || is_heap_string(bits) {
         TAG_TYPE_STRING as i64
     } else {

@@ -38,3 +38,10 @@ jobs:
       - name: Run clippy
         run: cargo clippy --all-targets -- -D warnings
         working-directory: src/compiler
+
+      - name: Reproducible build check
+        run: |
+          cargo run --bin omni-compile -- ../../examples/simple.omni build1.o
+          cargo run --bin omni-compile -- ../../examples/simple.omni build2.o
+          cmp build1.o build2.o
+        working-directory: src/compiler

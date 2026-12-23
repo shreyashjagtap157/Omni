@@ -716,6 +716,19 @@ pub struct TypeError {
     pub hint: Option<String>,
 }
 
+/// Extract a best-effort source `Location` from an `Expr`.
+fn expr_location(expr: &Expr) -> Location {
+    match expr {
+        Expr::Binary { location, .. } => *location,
+        _ => Location {
+            start: 0,
+            end: 0,
+            line: 1,
+            column: 1,
+        },
+    }
+}
+
 /// Type checker.
 ///
 /// Bindings live in a stack of scopes so that block, module, and function
@@ -780,13 +793,8 @@ impl TypeChecker {
                 if !cond_ty.is_numeric() && cond_ty != Type::Bool && cond_ty != Type::Unknown {
                     self.errors.push(TypeError {
                         message: "if condition must be boolean or numeric".to_string(),
-                        location: Location {
-                            start: 0,
-                            end: 0,
-                            line: 0,
-                            column: 0,
-                        },
-                        hint: None,
+                        location: expr_location(condition),
+                        hint: Some("use a boolean or numeric expression".to_string()),
                     });
                 }
                 let then_ty = then_branch
@@ -806,13 +814,8 @@ impl TypeChecker {
                 if !cond_ty.is_numeric() && cond_ty != Type::Bool && cond_ty != Type::Unknown {
                     self.errors.push(TypeError {
                         message: "while condition must be boolean or numeric".to_string(),
-                        location: Location {
-                            start: 0,
-                            end: 0,
-                            line: 0,
-                            column: 0,
-                        },
-                        hint: None,
+                        location: expr_location(condition),
+                        hint: Some("use a boolean or numeric expression".to_string()),
                     });
                 }
                 for stmt in body {

@@ -226,7 +226,7 @@ impl Codegen {
                 Some(Terminator::Return { value }) => {
                     let ret = match value {
                         Some(v) => value_to_crane(&mut builder, &mut declared, &mut defined, v)?,
-                        None => builder.ins().iconst(types::I64, 0),
+                        None => builder.ins().iconst(types::I64, TAG_NIL as i64),
                     };
                     let mut args = cranelift_codegen::ir::ValueList::default();
                     args.extend(std::iter::once(ret), &mut builder.func.dfg.value_lists);

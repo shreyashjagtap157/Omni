@@ -614,12 +614,41 @@ impl MirBuilder {
                 Ok(dst)
             }
             Expr::String(s) => {
-                let dst = self.next_reg();
-                self.current_insts.push(Inst::Const {
-                    dst: dst.clone(),
-                    imm: Immediate::String(s.clone()),
-                });
-                Ok(dst)
+                if s.len() <= 4 {
+                    let dst = self.next_reg();
+                    self.current_insts.push(Inst::Const {
+                        dst: dst.clone(),
+                        imm: Immediate::String(s.clone()),
+                    });
+                    Ok(dst)
+                } else {
+                    // Split >4-byte string literals into 4-byte packed chunks
+                    // and concatenate via `omni_str_concat` into a heap string.
+                    let bytes = s.as_bytes();
+                    let mut chunks = bytes.chunks(4);
+                    let first = String::from_utf8_lossy(chunks.next().unwrap()).to_string();
+                    let mut acc = self.next_reg();
+                    self.current_insts.push(Inst::Const {
+                        dst: acc.clone(),
+                        imm: Immediate::String(first),
+                    });
+                    for chunk in chunks {
+                        let part = String::from_utf8_lossy(chunk).to_string();
+                        let rhs = self.next_reg();
+                        self.current_insts.push(Inst::Const {
+                            dst: rhs.clone(),
+                            imm: Immediate::String(part),
+                        });
+                        let next_acc = self.next_reg();
+                        self.current_insts.push(Inst::Call {
+                            dst: next_acc.clone(),
+                            func: "omni_str_concat".to_string(),
+                            args: vec![acc, rhs],
+                        });
+                        acc = next_acc;
+                    }
+                    Ok(acc)
+                }
             }
             Expr::Nil => {
                 let dst = self.next_reg();
