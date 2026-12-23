@@ -67,6 +67,7 @@ mod tests {
             blocks: HashMap::from([("entry".to_string(), block)]),
             entry: "entry".to_string(),
             globals: Vec::new(),
+            functions: Vec::new(),
         };
 
         instrument(&mut module);

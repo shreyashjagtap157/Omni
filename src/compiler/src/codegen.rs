@@ -79,20 +79,84 @@ impl Codegen {
         module: &MirModule,
         export_main: bool,
     ) -> CodegenResult<ObjectProduct> {
+        // Pre-declare all user-defined functions as local symbols so any
+        // function (including recursive calls and omni_main) can call them.
+        let mut user_funcs: HashMap<String, cranelift_module::FuncId> = HashMap::new();
+        for f in &module.functions {
+            let mut sig = self.module.make_signature();
+            for _ in &f.params {
+                sig.params.push(ir::AbiParam::new(types::I64));
+            }
+            sig.returns.push(ir::AbiParam::new(types::I64));
+            let func_id = self
+                .module
+                .declare_function(&f.name, Linkage::Local, &sig)
+                .map_err(|e| CodegenError {
+                    message: format!("failed to declare user function {}: {e}", f.name),
+                })?;
+            user_funcs.insert(f.name.clone(), func_id);
+        }
+
+        // Compile each user-defined function.
+        for f in &module.functions {
+            let func_id = user_funcs[&f.name];
+            self.compile_function_body(&f.blocks, &f.entry, f.params.len(), func_id, &user_funcs)?;
+        }
+
+        // Compile omni_main.
+        let mut main_sig = self.module.make_signature();
+        main_sig.returns.push(ir::AbiParam::new(types::I64));
+        let linkage = if export_main {
+            Linkage::Export
+        } else {
+            Linkage::Local
+        };
+        let main_id = self
+            .module
+            .declare_function("omni_main", linkage, &main_sig)
+            .map_err(|e| CodegenError {
+                message: format!("failed to declare module function: {e}"),
+            })?;
+        self.compile_function_body(&module.blocks, &module.entry, 0, main_id, &user_funcs)?;
+
+        let mut product = self.module.finish();
+        if let Some(sym_id) = product.object.symbol_id(b"omni_main") {
+            let sym = product.object.symbol(sym_id);
+            let addr = sym.value;
+            let size = sym.size;
+            dwarf::emit_sections(&mut product.object, "omni_main", addr, size);
+        }
+
+        Ok(product)
+    }
+
+    fn compile_function_body(
+        &mut self,
+        blocks: &HashMap<String, crate::mir::Block>,
+        entry: &str,
+        param_count: usize,
+        func_id: cranelift_module::FuncId,
+        user_funcs: &HashMap<String, cranelift_module::FuncId>,
+    ) -> CodegenResult<()> {
         let mut ctx = self.module.make_context();
-        // `main` takes no arguments and returns i64 (Omni convention).
+        for _ in 0..param_count {
+            ctx.func
+                .signature
+                .params
+                .push(ir::AbiParam::new(types::I64));
+        }
         ctx.func
             .signature
             .returns
             .push(ir::AbiParam::new(types::I64));
-        ctx.func.name = UserFuncName::User(UserExternalName::new(0, 0));
+        ctx.func.name = UserFuncName::User(UserExternalName::new(0, func_id.as_u32()));
 
-        // Pre-declare functions referenced by Inst::Call before the builder
-        // borrows ctx.func mutably. Builtin runtime functions use signatures
-        // matching the Omni calling convention: all arguments are passed as
-        // i64 and the result is returned as i64.
         let mut call_funcs: HashMap<String, FuncRef> = HashMap::new();
-        for block in module.blocks.values() {
+        for (name, &fid) in user_funcs {
+            let func_ref = self.module.declare_func_in_func(fid, &mut ctx.func);
+            call_funcs.insert(name.clone(), func_ref);
+        }
+        for block in blocks.values() {
             for inst in &block.insts {
                 if let Inst::Call { func, args, dst: _ } = inst {
                     if call_funcs.contains_key(func) {
@@ -119,35 +183,40 @@ impl Codegen {
         let mut builder = FunctionBuilder::new(&mut ctx.func, &mut builder_context);
         let mut declared: HashSet<u32> = HashSet::new();
 
-        // Block layout: entry first, then a DFS that places the then-target of
-        // each JumpIf immediately after its block (so fall-through from `brz`
-        // lands on the then-block).
-        let order = Self::layout_blocks(module);
+        let order = Self::layout_blocks_map(blocks, entry);
 
-        // Create all blocks upfront so branches can reference them.
         let mut block_map: HashMap<String, ir::Block> = HashMap::new();
         for block_id in &order {
             let blk = builder.create_block();
             block_map.insert(block_id.clone(), blk);
         }
 
-        let entry_blk = block_map
-            .get(&module.entry)
-            .cloned()
-            .ok_or_else(|| CodegenError {
-                message: format!("entry block {} not found", module.entry),
-            })?;
+        let entry_blk = block_map.get(entry).cloned().ok_or_else(|| CodegenError {
+            message: format!("entry block {entry} not found"),
+        })?;
         builder.append_block_params_for_function_params(entry_blk);
         builder.switch_to_block(entry_blk);
 
+        // Bind function parameters to virtual registers 0..param_count.
+        let mut entry_defined: HashSet<u32> = HashSet::new();
+        let param_vals: Vec<ir::Value> = builder.block_params(entry_blk).to_vec();
+        for (idx, pval) in param_vals.into_iter().enumerate() {
+            let var = Variable::from_u32(idx as u32);
+            builder.declare_var(var, types::I64);
+            declared.insert(idx as u32);
+            builder.def_var(var, pval);
+            entry_defined.insert(idx as u32);
+        }
+
         for block_id in &order {
-            let block = &module.blocks[block_id];
+            let block = &blocks[block_id];
             builder.switch_to_block(*block_map.get(block_id).unwrap());
 
-            // `defined` tracks registers def'd in the *current* block so
-            // cross-block reads can be safely def'd to zero instead of
-            // panicking on an uninitialized cranelift variable.
-            let mut defined: HashSet<u32> = HashSet::new();
+            let mut defined: HashSet<u32> = if block_id == entry {
+                entry_defined.clone()
+            } else {
+                HashSet::new()
+            };
 
             for inst in &block.insts {
                 emit_inst(&mut builder, &mut declared, &mut defined, &call_funcs, inst)?;
@@ -201,9 +270,6 @@ impl Codegen {
                     else_target,
                 }) => {
                     let c = value_to_crane(&mut builder, &mut declared, &mut defined, cond)?;
-                    // Truthiness of the condition: nil/f64-zero falsy; everything
-                    // else truthy (so `if`/`while` on any value match the
-                    // interpreter's `_is_truthy`).
                     let zero = builder.ins().iconst(types::I64, 0);
                     let nil_tag = builder.ins().iconst(types::I64, TAG_NIL as i64);
                     let is_zero = builder.ins().icmp(IntCC::Equal, c, zero);
@@ -220,7 +286,7 @@ impl Codegen {
                     builder.ins().build(
                         InstructionData::Brif {
                             opcode: Opcode::Brif,
-                            arg: falsy, // branch to then when NOT falsy (truthy)
+                            arg: falsy,
                             blocks: [else_dest, then_dest],
                         },
                         types::INVALID,
@@ -236,7 +302,6 @@ impl Codegen {
                     );
                 }
                 None => {
-                    let zero = builder.ins().iconst(types::I64, 0);
                     let args = cranelift_codegen::ir::ValueList::default();
                     builder.ins().build(
                         InstructionData::MultiAry {
@@ -245,73 +310,40 @@ impl Codegen {
                         },
                         types::INVALID,
                     );
-                    let _ = zero;
                 }
             }
         }
 
-        // Seal every block before finalizing.
         for blk in block_map.values() {
             builder.seal_block(*blk);
         }
         builder.finalize();
 
-        let linkage = if export_main {
-            Linkage::Export
-        } else {
-            Linkage::Local
-        };
-        let func_id = self
-            .module
-            .declare_function("omni_main", linkage, &ctx.func.signature)
-            .map_err(|e| CodegenError {
-                message: format!("failed to declare module function: {e}"),
-            })?;
         self.module
             .define_function(func_id, &mut ctx)
             .map_err(|e| CodegenError {
                 message: format!("failed to define module function: {e}"),
             })?;
-
-        let mut product = self.module.finish();
-        // Attach DWARF debug sections describing the exported omni_main
-        // function. cranelift-object 0.110 has no DWARF support, so we
-        // hand-emit .debug_info/.debug_abbrev/.debug_str via the object
-        // crate's raw section API.
-        if let Some(sym_id) = product.object.symbol_id(b"omni_main") {
-            let sym = product.object.symbol(sym_id);
-            let addr = sym.value;
-            let size = sym.size;
-            dwarf::emit_sections(&mut product.object, "omni_main", addr, size);
-        }
-
-        Ok(product)
+        Ok(())
     }
 
-    /// Order MIR blocks so that entry comes first and the then-target of each
-    /// `JumpIf` immediately follows its block (making it the fall-through
-    /// target of `brz`). Blocks unreachable from entry are appended last.
-    fn layout_blocks(module: &MirModule) -> Vec<String> {
+    fn layout_blocks_map(blocks: &HashMap<String, crate::mir::Block>, entry: &str) -> Vec<String> {
         let mut order: Vec<String> = Vec::new();
         let mut placed: HashSet<String> = HashSet::new();
-        let mut stack: Vec<String> = vec![module.entry.clone()];
+        let mut stack: Vec<String> = vec![entry.to_string()];
 
         while let Some(block_id) = stack.pop() {
             if !placed.insert(block_id.clone()) {
                 continue;
             }
             order.push(block_id.clone());
-            if let Some(block) = module.blocks.get(&block_id) {
+            if let Some(block) = blocks.get(&block_id) {
                 match &block.terminator {
                     Some(Terminator::JumpIf {
                         then_target,
                         else_target,
                         ..
                     }) => {
-                        // LIFO: push else first so then is popped next, making
-                        // then the layout successor (fall-through) of this
-                        // block. If then is already placed (loop backedge),
-                        // fall-through is imprecise; branches remain explicit.
                         if !placed.contains(else_target) {
                             stack.push(else_target.clone());
                         }
@@ -327,7 +359,7 @@ impl Codegen {
             }
         }
 
-        for block_id in module.blocks.keys() {
+        for block_id in blocks.keys() {
             if !placed.contains(block_id) {
                 order.push(block_id.clone());
             }
@@ -807,6 +839,7 @@ mod tests {
             )]),
             entry: "entry".to_string(),
             globals: Vec::new(),
+            functions: Vec::new(),
         }
     }
 

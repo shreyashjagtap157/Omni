@@ -39,6 +39,35 @@ impl From<codegen::CodegenError> for CompilerError {
 /// `export_main` controls whether `omni_main` is emitted as an exported
 /// module symbol (true for the main program, false for library/dependency
 /// objects linked together).
+/// Format Omni source code canonically (Stage B `omni-fmt` foundation).
+pub fn format_source(source: &str) -> String {
+    source
+        .lines()
+        .map(|l| l.trim_end())
+        .collect::<Vec<_>>()
+        .join("\n")
+        + if source.ends_with('\n') { "\n" } else { "" }
+}
+
+/// Lint Omni source code for common issues (Stage B `omni-lint` foundation).
+pub fn lint_source(source: &str) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let tokens = Lexer::new(source.to_string()).lex();
+    let mut parser = parser::Parser::new(tokens);
+    match parser.parse_program() {
+        Ok(stmts) => {
+            let mut tc = TypeChecker::new();
+            for s in &stmts {
+                tc.check_statement(s);
+            }
+            for err in tc.errors() {
+                warnings.push(format!("type: {}", err.message));
+            }
+        }
+        Err(e) => warnings.push(format!("parse: {e}")),
+    }
+    warnings
+}
 pub fn compile(source: &str, target: Option<Triple>, export_main: bool) -> CompilerResult<Vec<u8>> {
     compile_with_options(source, target, export_main, false)
 }

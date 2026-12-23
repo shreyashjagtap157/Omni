@@ -220,12 +220,22 @@ pub enum Terminator {
     Unreachable,
 }
 
+/// A standalone compiled MIR function.
+#[derive(Debug, Clone)]
+pub struct MirFunction {
+    pub name: String,
+    pub params: Vec<String>,
+    pub blocks: HashMap<String, Block>,
+    pub entry: String,
+}
+
 /// MIR Module
 #[derive(Debug, Clone)]
 pub struct MirModule {
     pub blocks: HashMap<String, Block>,
     pub entry: String,
     pub globals: Vec<(String, Type)>,
+    pub functions: Vec<MirFunction>,
 }
 
 /// MIR Builder
@@ -277,11 +287,46 @@ impl MirBuilder {
         self.current_insts = Vec::new();
         self.last_block_value = None;
 
+        let mut lowered_functions = Vec::new();
+        for stmt in stmts {
+            if let Stmt::Fn { name, params, body } = stmt {
+                self.functions
+                    .insert(name.clone(), (params.clone(), body.clone()));
+            }
+        }
         for stmt in stmts {
             match stmt {
                 Stmt::Fn { name, params, body } => {
-                    self.functions
-                        .insert(name.clone(), (params.clone(), body.clone()));
+                    let mut fn_builder = MirBuilder::new();
+                    fn_builder.functions = self.functions.clone();
+                    let fn_entry = format!("{name}_entry{}", fn_builder.block_ids);
+                    fn_builder.block_ids += 1;
+                    fn_builder.current_block = Some(fn_entry.clone());
+                    for param in params {
+                        let reg = fn_builder.next_reg();
+                        fn_builder.vars.insert(param.clone(), reg);
+                    }
+                    for s in body {
+                        fn_builder.emit_stmt(s)?;
+                    }
+                    if let Some(block_id) = &fn_builder.current_block {
+                        if !fn_builder.blocks.contains_key(block_id) {
+                            let block = Block {
+                                id: block_id.clone(),
+                                insts: std::mem::take(&mut fn_builder.current_insts),
+                                terminator: Some(Terminator::Return {
+                                    value: fn_builder.last_block_value.take(),
+                                }),
+                            };
+                            fn_builder.blocks.insert(block_id.clone(), block);
+                        }
+                    }
+                    lowered_functions.push(MirFunction {
+                        name: name.clone(),
+                        params: params.clone(),
+                        blocks: fn_builder.blocks,
+                        entry: fn_entry,
+                    });
                 }
                 _ => self.emit_stmt(stmt)?,
             }
@@ -307,6 +352,7 @@ impl MirBuilder {
             blocks: self.blocks,
             entry: entry_block,
             globals: Vec::new(),
+            functions: lowered_functions,
         })
     }
 
@@ -712,6 +758,9 @@ impl MirBuilder {
                         "abs" => Some("omni_abs"),
                         "min" => Some("omni_min"),
                         "max" => Some("omni_max"),
+                        "arr_new" => Some("omni_arr_new"),
+                        "arr_push" => Some("omni_arr_push"),
+                        "arr_get" => Some("omni_arr_get"),
                         _ => None,
                     };
                     if let Some(func) = builtin_func {
@@ -730,8 +779,8 @@ impl MirBuilder {
                         });
                         return Ok(dst);
                     }
-                    // User-defined function: inline its body at the call site.
-                    if let Some((params, body)) = self.functions.get(name) {
+                    // User-defined function: emit a direct call to the standalone function.
+                    if let Some((params, _body)) = self.functions.get(name) {
                         if params.len() != arguments.len() {
                             return Err(format!(
                                 "function '{name}' expects {} arguments, got {}",
@@ -739,13 +788,17 @@ impl MirBuilder {
                                 arguments.len()
                             ));
                         }
-                        let params = params.clone();
-                        let body = body.clone();
                         let mut arg_vals = Vec::new();
                         for arg in arguments {
                             arg_vals.push(self.emit_expr(arg)?);
                         }
-                        return self.emit_inline_fn(&params, &arg_vals, &body);
+                        let dst = self.next_reg();
+                        self.current_insts.push(Inst::Call {
+                            dst: dst.clone(),
+                            func: name.clone(),
+                            args: arg_vals,
+                        });
+                        return Ok(dst);
                     }
                 }
                 Err("User-defined function calls are not supported".to_string())
@@ -1552,6 +1605,7 @@ mod tests {
             blocks,
             entry,
             globals: Vec::new(),
+            functions: Vec::new(),
         }
     }
 

@@ -347,6 +347,7 @@ mod tests {
             )]),
             entry: "entry".to_string(),
             globals: Vec::new(),
+            functions: Vec::new(),
         };
         let lir = lower(&m).unwrap();
         assert_eq!(lir.entry, "entry");

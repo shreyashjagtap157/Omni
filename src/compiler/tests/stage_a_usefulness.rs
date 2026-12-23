@@ -97,3 +97,15 @@ fn test_usefulness_functions_composition() {
     "#;
     assert_eq!(run_omni(src), "25.0");
 }
+
+#[test]
+fn test_usefulness_recursion_fib() {
+    let src = r#"
+        fn fib(n) {
+            if n <= 1 { return n; }
+            return fib(n - 1) + fib(n - 2);
+        }
+        print(fib(10));
+    "#;
+    assert_eq!(run_omni(src), "55.0");
+}

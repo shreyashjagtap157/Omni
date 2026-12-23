@@ -4,9 +4,9 @@
 //! DWARF v4 debug sections, profiling instrumentation, cross-compilation,
 //! file/memory/network resource handling, and performance bounds.
 
+use omni_compiler::compile_with_options;
 use omni_compiler::dwarf;
 use omni_compiler::package::{self, version_satisfies};
-use omni_compiler::compile_with_options;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

@@ -34,8 +34,57 @@ const TAG_STRING: u64 = TAG_NAN_PAYLOAD | 3;
 const TAG_TYPE_NUMBER: u64 = TAG_NAN_PAYLOAD | 4;
 /// Sentinel for the type name `"string"` (6 chars, exceeds pack limit).
 const TAG_TYPE_STRING: u64 = TAG_NAN_PAYLOAD | 5;
+/// Heap-allocated array tag (index in lower 48 bits? No, use 0x7FF1.. prefix).
+const TAG_ARRAY_PREFIX: u64 = 0x7FF1_0000_0000_0000;
 /// Maximum number of ASCII characters that fit in a packed string value.
 const MAX_PACKED_CHARS: usize = 4;
+
+static HEAP_ARRAYS: OnceLock<Mutex<Vec<Vec<i64>>>> = OnceLock::new();
+
+fn arrays_lock() -> MutexGuard<'static, Vec<Vec<i64>>> {
+    HEAP_ARRAYS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("heap arrays lock poisoned")
+}
+
+#[no_mangle]
+pub extern "C" fn omni_arr_new() -> i64 {
+    let mut arrays = arrays_lock();
+    let idx = arrays.len() as u64;
+    arrays.push(Vec::new());
+    (TAG_ARRAY_PREFIX | idx) as i64
+}
+
+#[no_mangle]
+pub extern "C" fn omni_arr_push(arr: i64, val: i64) -> i64 {
+    let bits = arr as u64;
+    if (bits & 0xFFFF_0000_0000_0000) == TAG_ARRAY_PREFIX {
+        let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+        let mut arrays = arrays_lock();
+        if let Some(v) = arrays.get_mut(idx) {
+            v.push(val);
+            return (v.len() as f64).to_bits() as i64;
+        }
+    }
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn omni_arr_get(arr: i64, index: i64) -> i64 {
+    let bits = arr as u64;
+    if (bits & 0xFFFF_0000_0000_0000) == TAG_ARRAY_PREFIX {
+        let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+        let i = f64::from_bits(index as u64) as usize;
+        let arrays = arrays_lock();
+        if let Some(v) = arrays.get(idx) {
+            if let Some(&val) = v.get(i) {
+                return val;
+            }
+        }
+    }
+    TAG_NIL as i64
+}
 
 /// Print values to stdout, followed by a newline.
 ///
@@ -126,7 +175,14 @@ fn pack_string_rust(text: &str) -> i64 {
 /// per the NaN-boxed calling convention; returns 0 for non-strings.
 #[no_mangle]
 pub extern "C" fn omni_len(s: i64) -> i64 {
-    (string_len(s as u64) as f64).to_bits() as i64
+    let bits = s as u64;
+    if (bits & 0xFFFF_0000_0000_0000) == TAG_ARRAY_PREFIX {
+        let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+        let arrays = arrays_lock();
+        let len = arrays.get(idx).map(|v| v.len()).unwrap_or(0);
+        return (len as f64).to_bits() as i64;
+    }
+    (string_len(bits) as f64).to_bits() as i64
 }
 
 /// Return the type name of a value as a packed-string value carrying
