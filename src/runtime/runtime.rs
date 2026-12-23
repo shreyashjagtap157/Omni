@@ -34,10 +34,65 @@ const TAG_STRING: u64 = TAG_NAN_PAYLOAD | 3;
 const TAG_TYPE_NUMBER: u64 = TAG_NAN_PAYLOAD | 4;
 /// Sentinel for the type name `"string"` (6 chars, exceeds pack limit).
 const TAG_TYPE_STRING: u64 = TAG_NAN_PAYLOAD | 5;
-/// Heap-allocated array tag (index in lower 48 bits? No, use 0x7FF1.. prefix).
+/// Heap-allocated array tag (index in lower 48 bits).
 const TAG_ARRAY_PREFIX: u64 = 0x7FF1_0000_0000_0000;
+/// Heap-allocated arbitrary-length string tag (index in lower 48 bits).
+const TAG_HEAP_STRING: u64 = 0x7FF2_0000_0000_0000;
 /// Maximum number of ASCII characters that fit in a packed string value.
 const MAX_PACKED_CHARS: usize = 4;
+
+static HEAP_STRINGS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+
+fn strings_lock() -> MutexGuard<'static, Vec<String>> {
+    HEAP_STRINGS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("heap strings lock poisoned")
+}
+
+fn is_heap_string(bits: u64) -> bool {
+    (bits & 0xFFFF_0000_0000_0000) == TAG_HEAP_STRING
+}
+
+fn get_heap_string(bits: u64) -> String {
+    let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+    strings_lock()
+        .get(idx)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn alloc_heap_string(s: String) -> i64 {
+    let mut strs = strings_lock();
+    let idx = strs.len() as u64;
+    strs.push(s);
+    (TAG_HEAP_STRING | idx) as i64
+}
+
+#[no_mangle]
+pub extern "C" fn omni_str_concat(a: i64, b: i64) -> i64 {
+    let sa = value_to_string(a as u64);
+    let sb = value_to_string(b as u64);
+    alloc_heap_string(format!("{sa}{sb}"))
+}
+
+fn value_to_string(bits: u64) -> String {
+    if is_heap_string(bits) {
+        get_heap_string(bits)
+    } else if is_heap_string(bits) {
+        println!("{}", get_heap_string(bits));
+    } else if is_packed_string(bits) {
+        string_chars(bits)
+    } else if bits == TAG_BOOL_TRUE {
+        "true".to_string()
+    } else if bits == TAG_BOOL_FALSE {
+        "false".to_string()
+    } else if bits == TAG_NIL {
+        "nil".to_string()
+    } else {
+        format_f64(f64::from_bits(bits))
+    }
+}
 
 static HEAP_ARRAYS: OnceLock<Mutex<Vec<Vec<i64>>>> = OnceLock::new();
 
@@ -59,6 +114,9 @@ pub extern "C" fn omni_arr_new() -> i64 {
 #[no_mangle]
 pub extern "C" fn omni_arr_push(arr: i64, val: i64) -> i64 {
     let bits = arr as u64;
+    if is_heap_string(bits) {
+        return (get_heap_string(bits).len() as f64).to_bits() as i64;
+    }
     if (bits & 0xFFFF_0000_0000_0000) == TAG_ARRAY_PREFIX {
         let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
         let mut arrays = arrays_lock();
@@ -73,6 +131,9 @@ pub extern "C" fn omni_arr_push(arr: i64, val: i64) -> i64 {
 #[no_mangle]
 pub extern "C" fn omni_arr_get(arr: i64, index: i64) -> i64 {
     let bits = arr as u64;
+    if is_heap_string(bits) {
+        return (get_heap_string(bits).len() as f64).to_bits() as i64;
+    }
     if (bits & 0xFFFF_0000_0000_0000) == TAG_ARRAY_PREFIX {
         let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
         let i = f64::from_bits(index as u64) as usize;
@@ -105,6 +166,8 @@ pub extern "C" fn omni_print(a: i64) -> i64 {
         println!("number");
     } else if bits == TAG_TYPE_STRING {
         println!("string");
+    } else if is_heap_string(bits) {
+        println!("{}", get_heap_string(bits));
     } else if is_packed_string(bits) {
         println!("{}", string_chars(bits));
     } else {
@@ -176,6 +239,9 @@ fn pack_string_rust(text: &str) -> i64 {
 #[no_mangle]
 pub extern "C" fn omni_len(s: i64) -> i64 {
     let bits = s as u64;
+    if is_heap_string(bits) {
+        return (get_heap_string(bits).len() as f64).to_bits() as i64;
+    }
     if (bits & 0xFFFF_0000_0000_0000) == TAG_ARRAY_PREFIX {
         let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
         let arrays = arrays_lock();
@@ -198,7 +264,9 @@ pub extern "C" fn omni_type(v: i64) -> i64 {
         pack_string_rust("bool")
     } else if bits == TAG_NIL {
         pack_string_rust("nil")
-    } else if is_packed_string(bits) {
+    } else if is_heap_string(bits) {
+        println!("{}", get_heap_string(bits));
+    } else if is_packed_string(bits) || is_heap_string(bits) {
         TAG_TYPE_STRING as i64
     } else {
         let f = f64::from_bits(bits);

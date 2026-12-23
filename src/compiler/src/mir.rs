@@ -803,6 +803,35 @@ impl MirBuilder {
                 }
                 Err("User-defined function calls are not supported".to_string())
             }
+            Expr::Array(elems) => {
+                let arr = self.next_reg();
+                self.current_insts.push(Inst::Call {
+                    dst: arr.clone(),
+                    func: "omni_arr_new".to_string(),
+                    args: Vec::new(),
+                });
+                for elem in elems {
+                    let val = self.emit_expr(elem)?;
+                    let tmp = self.next_reg();
+                    self.current_insts.push(Inst::Call {
+                        dst: tmp,
+                        func: "omni_arr_push".to_string(),
+                        args: vec![arr.clone(), val],
+                    });
+                }
+                Ok(arr)
+            }
+            Expr::Index { target, index } => {
+                let arr = self.emit_expr(target)?;
+                let idx = self.emit_expr(index)?;
+                let dst = self.next_reg();
+                self.current_insts.push(Inst::Call {
+                    dst: dst.clone(),
+                    func: "omni_arr_get".to_string(),
+                    args: vec![arr, idx],
+                });
+                Ok(dst)
+            }
             _ => Err("Unsupported expression".to_string()),
         }
     }

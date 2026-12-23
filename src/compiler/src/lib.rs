@@ -580,6 +580,11 @@ pub enum Expr {
         callee: Box<Expr>,
         arguments: Vec<Expr>,
     },
+    Array(Vec<Expr>),
+    Index {
+        target: Box<Expr>,
+        index: Box<Expr>,
+    },
 }
 
 /// Statement
@@ -1051,6 +1056,17 @@ impl TypeChecker {
                     self.check_expr(arg);
                 }
                 Type::Unknown
+            }
+            Expr::Array(elems) => {
+                for e in elems {
+                    self.check_expr(e);
+                }
+                Type::Any
+            }
+            Expr::Index { target, index } => {
+                self.check_expr(target);
+                self.check_expr(index);
+                Type::Any
             }
         }
     }

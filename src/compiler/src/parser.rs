@@ -338,9 +338,30 @@ impl Parser {
                 if self.match_token(&Token::LeftParen) {
                     return self.finish_call(Expr::Variable(name));
                 }
+                if self.match_token(&Token::LeftBracket) {
+                    let index = self.expression()?;
+                    self.expect_token(&Token::RightBracket, "']'")?;
+                    return Ok(Expr::Index {
+                        target: Box::new(Expr::Variable(name)),
+                        index: Box::new(index),
+                    });
+                }
                 return Ok(Expr::Variable(name));
             }
             unreachable!();
+        }
+        if self.match_token(&Token::LeftBracket) {
+            let mut elems = Vec::new();
+            if !self.match_token(&Token::RightBracket) {
+                loop {
+                    elems.push(self.expression()?);
+                    if !self.match_token(&Token::Comma) {
+                        break;
+                    }
+                }
+                self.expect_token(&Token::RightBracket, "']'")?;
+            }
+            return Ok(Expr::Array(elems));
         }
         if self.match_keyword("type") {
             if self.match_token(&Token::LeftParen) {
