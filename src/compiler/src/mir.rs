@@ -524,9 +524,52 @@ impl MirBuilder {
                 // `use` is a compile-time name binding; no MIR instruction is
                 // emitted. Real symbol resolution is deferred to codegen/link.
             }
-            Stmt::Fn { .. } => {
-                // Function bodies are collected during `build` and inlined at
-                // each call site; nothing to emit at the statement level.
+            Stmt::Fn { .. }
+            | Stmt::Struct { .. }
+            | Stmt::Enum { .. }
+            | Stmt::Trait { .. }
+            | Stmt::Impl { .. } => {
+                // Type-level declarations; no runtime instructions emitted here.
+            }
+            Stmt::For {
+                var,
+                start,
+                end,
+                body,
+            } => {
+                let init_val = self.emit_expr(start)?;
+                self.vars.insert(var.clone(), init_val);
+                let cond = Expr::Binary {
+                    left: Box::new(Expr::Variable(var.clone())),
+                    op: Token::Less,
+                    right: Box::new(end.clone()),
+                    location: crate::Location {
+                        start: 0,
+                        end: 0,
+                        line: 1,
+                        column: 1,
+                    },
+                };
+                let mut loop_body = body.clone();
+                loop_body.push(Stmt::Let {
+                    name: var.clone(),
+                    ty: None,
+                    initializer: Some(Expr::Binary {
+                        left: Box::new(Expr::Variable(var.clone())),
+                        op: Token::Plus,
+                        right: Box::new(Expr::Number(1.0)),
+                        location: crate::Location {
+                            start: 0,
+                            end: 0,
+                            line: 1,
+                            column: 1,
+                        },
+                    }),
+                });
+                self.emit_stmt(&Stmt::While {
+                    condition: cond,
+                    body: loop_body,
+                })?;
             }
             Stmt::If {
                 condition,
@@ -792,6 +835,9 @@ impl MirBuilder {
                         "arr_get" => Some("omni_arr_get"),
                         "file_write" => Some("omni_file_write"),
                         "file_read" => Some("omni_file_read"),
+                        "tcp_connect" => Some("omni_tcp_connect"),
+                        "tcp_send" => Some("omni_tcp_send"),
+                        "tcp_recv" => Some("omni_tcp_recv"),
                         _ => None,
                     };
                     if let Some(func) = builtin_func {

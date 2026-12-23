@@ -96,6 +96,58 @@ pub extern "C" fn omni_file_read(path: i64) -> i64 {
     }
 }
 
+static TCP_STREAMS: OnceLock<Mutex<Vec<std::net::TcpStream>>> = OnceLock::new();
+
+fn tcp_lock() -> MutexGuard<'static, Vec<std::net::TcpStream>> {
+    TCP_STREAMS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("tcp streams lock poisoned")
+}
+
+#[no_mangle]
+pub extern "C" fn omni_tcp_connect(host: i64, port: i64) -> i64 {
+    let h = value_to_string(host as u64);
+    let p = f64::from_bits(port as u64) as u16;
+    match std::net::TcpStream::connect((h.as_str(), p)) {
+        Ok(stream) => {
+            let mut streams = tcp_lock();
+            let id = streams.len() as f64;
+            streams.push(stream);
+            id.to_bits() as i64
+        }
+        Err(_) => TAG_NIL as i64,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn omni_tcp_send(sock: i64, data: i64) -> i64 {
+    use std::io::Write;
+    let idx = f64::from_bits(sock as u64) as usize;
+    let payload = value_to_string(data as u64);
+    let mut streams = tcp_lock();
+    if let Some(s) = streams.get_mut(idx) {
+        if s.write_all(payload.as_bytes()).is_ok() {
+            return (payload.len() as f64).to_bits() as i64;
+        }
+    }
+    TAG_NIL as i64
+}
+
+#[no_mangle]
+pub extern "C" fn omni_tcp_recv(sock: i64) -> i64 {
+    use std::io::Read;
+    let idx = f64::from_bits(sock as u64) as usize;
+    let mut buf = [0u8; 4096];
+    let mut streams = tcp_lock();
+    if let Some(s) = streams.get_mut(idx) {
+        if let Ok(n) = s.read(&mut buf) {
+            return alloc_heap_string(String::from_utf8_lossy(&buf[..n]).to_string());
+        }
+    }
+    TAG_NIL as i64
+}
+
 fn value_to_string(bits: u64) -> String {
     if is_heap_string(bits) {
         get_heap_string(bits)

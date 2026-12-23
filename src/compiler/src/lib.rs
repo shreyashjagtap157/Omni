@@ -629,6 +629,33 @@ pub enum Stmt {
         path: Vec<String>,
         alias: Option<String>,
     },
+    /// `for var in start..end { body }` range loop.
+    For {
+        var: String,
+        start: Expr,
+        end: Expr,
+        body: Vec<Stmt>,
+    },
+    /// `struct Name { field: Type, ... }`
+    Struct {
+        name: String,
+        fields: Vec<(String, Type)>,
+    },
+    /// `enum Name { Variant, ... }`
+    Enum {
+        name: String,
+        variants: Vec<String>,
+    },
+    /// `trait Name { fn method(); ... }`
+    Trait {
+        name: String,
+        methods: Vec<String>,
+    },
+    /// `impl Name { fn ... }`
+    Impl {
+        target: String,
+        methods: Vec<Stmt>,
+    },
 }
 
 /// Type representation
@@ -856,6 +883,54 @@ impl TypeChecker {
                         .insert(alias.clone(), Type::Unknown);
                 }
                 Some(Type::Unknown)
+            }
+            Stmt::For {
+                var,
+                start,
+                end,
+                body,
+            } => {
+                let _ = self.check_expr(start);
+                let _ = self.check_expr(end);
+                self.scopes.push(HashMap::new());
+                self.scopes
+                    .last_mut()
+                    .unwrap()
+                    .insert(var.clone(), Type::F64);
+                for s in body {
+                    self.check_statement(s);
+                }
+                self.scopes.pop();
+                Some(Type::Nil)
+            }
+            Stmt::Struct { name, fields: _ } => {
+                self.scopes
+                    .last_mut()
+                    .unwrap()
+                    .insert(name.clone(), Type::Named(name.clone(), Vec::new()));
+                Some(Type::Nil)
+            }
+            Stmt::Enum { name, variants: _ } => {
+                self.scopes
+                    .last_mut()
+                    .unwrap()
+                    .insert(name.clone(), Type::Named(name.clone(), Vec::new()));
+                Some(Type::Nil)
+            }
+            Stmt::Trait { name, methods: _ } => {
+                self.scopes
+                    .last_mut()
+                    .unwrap()
+                    .insert(name.clone(), Type::Named(name.clone(), Vec::new()));
+                Some(Type::Nil)
+            }
+            Stmt::Impl { target: _, methods } => {
+                self.scopes.push(HashMap::new());
+                for m in methods {
+                    self.check_statement(m);
+                }
+                self.scopes.pop();
+                Some(Type::Nil)
             }
         }
     }
