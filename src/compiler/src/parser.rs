@@ -249,7 +249,13 @@ impl Parser {
 
     fn term(&mut self) -> Result<Expr, String> {
         let mut left = self.unary()?;
-        while self.match_any(&[Token::Plus, Token::Minus, Token::Star, Token::Slashes]) {
+        while self.match_any(&[
+            Token::Plus,
+            Token::Minus,
+            Token::Star,
+            Token::Slashes,
+            Token::Percent,
+        ]) {
             let op = self.previous();
             let right = self.unary()?;
             left = Expr::Binary {

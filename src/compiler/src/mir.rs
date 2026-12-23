@@ -165,6 +165,10 @@ pub enum Inst {
         name: String,
         src: Value,
     },
+    Copy {
+        dst: Value,
+        src: Value,
+    },
     LoadLocal {
         dst: Value,
         name: String,
@@ -341,11 +345,18 @@ impl MirBuilder {
             } => {
                 if let Some(expr) = initializer {
                     let value = self.emit_expr(expr)?;
-                    self.vars.insert(name.clone(), value.clone());
-                    self.current_insts.push(Inst::Bind {
-                        name: name.clone(),
-                        src: value,
-                    });
+                    if let Some(existing @ Value::Register(_)) = self.vars.get(name).cloned() {
+                        self.current_insts.push(Inst::Copy {
+                            dst: existing,
+                            src: value,
+                        });
+                    } else {
+                        self.vars.insert(name.clone(), value.clone());
+                        self.current_insts.push(Inst::Bind {
+                            name: name.clone(),
+                            src: value,
+                        });
+                    }
                 }
             }
             Stmt::Block(stmts) => {
@@ -630,6 +641,13 @@ impl MirBuilder {
                     }
                     Token::Slashes => {
                         self.current_insts.push(Inst::Div {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
+                    }
+                    Token::Percent => {
+                        self.current_insts.push(Inst::Mod {
                             dst: dst.clone(),
                             lhs,
                             rhs,
@@ -1113,6 +1131,9 @@ where
                 replace_value(v, lookup, changed);
             }
         }
+        Inst::Copy { src, .. } => {
+            replace_value(src, lookup, changed);
+        }
     }
 }
 
@@ -1291,6 +1312,10 @@ fn replace_register_in_inst(inst: &mut Inst, from: usize, to: usize) {
                 replace_register_value(v, from, to);
             }
         }
+        Inst::Copy { dst, src } => {
+            replace_register_value(dst, from, to);
+            replace_register_value(src, from, to);
+        }
     }
 }
 
@@ -1421,6 +1446,9 @@ fn read_values(inst: &Inst, used: &mut HashSet<usize>) {
                 mark(v, used);
             }
         }
+        Inst::Copy { src, .. } => {
+            mark(src, used);
+        }
     }
 }
 
@@ -1465,6 +1493,7 @@ fn dst_of(inst: &Inst) -> Option<Value> {
         | Inst::Not { dst, .. }
         | Inst::Load { dst, .. }
         | Inst::Const { dst, .. }
+        | Inst::Copy { dst, .. }
         | Inst::LoadLocal { dst, .. } => Some(dst.clone()),
         Inst::Call { dst, .. } => Some(dst.clone()),
         Inst::Bind { .. }

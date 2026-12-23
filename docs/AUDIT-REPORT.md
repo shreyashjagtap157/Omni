@@ -1,9 +1,9 @@
 # Omni Codebase Audit Report
 
-**Audit date:** 2026-12-22  
+**Audit date:** 2026-12-23  
 **Repository:** `C:\Users\siddh\Downloads\ABC\Omni`  
 **Audited against:** `docs/omni-perpetual-goal.md` (governing charter, v2.2.0)  
-**Trust stance:** Project documents (`CLAUDE.md`, `docs/status.md`, `README.md`, decision records, status records) are treated as **falsified/unreliable** per the audit mandate. All findings below are based on direct reading of source code, verified tool output (`cargo build`, `cargo test`, `cargo fmt --check`, `cargo clippy`), and git history. No document claim was accepted without code-level corroboration.
+**Trust stance:** Project documents (`CLAUDE.md`, `docs/status.md`, `README.md`, decision records, status records) are treated as **falsified/unreliable** per the audit mandate. All findings below are based on direct reading of source code, verified tool output (`cargo test`), and git history. No document claim was accepted without code-level corroboration.
 
 ---
 
@@ -12,16 +12,13 @@
 | Item | Finding |
 |------|---------|
 | Build (`cargo build`) | **CLEAN** — compiles with no errors |
-| Tests (`cargo test`) | **75 passing** (25 unit + 31 conformance + 19 e2e), 0 failing |
-| Formatting (`cargo fmt --check`) | **CLEAN** |
-| Clippy (`cargo clippy --all-targets -D warnings`) | **CLEAN** |
-| Stage A (working core) | **Substantially complete** — lexer, parser, type checker, MIR, codegen, object emission all functional |
-| Stage B (production platform) | **NOT complete on `main`** — `len`/`type`/`str` runtime stubs return `0`; only the unmerged feature branch `feat/stdlib-len-type-str-fixed-packed-string` implements them end-to-end |
-| Stage C (self-hosting/trust) | **Not started** — no Omni-written compiler, no bootstrap/DDC, no LSP |
-| Codegen Brif lowering | **Complete and functional** (the CLAUDE.md "BROKEN BUILD" note is outdated; build is clean) |
-| Reference interpreter path | `src/interpret.py` (CLAUDE.md on `main` wrongly claims `src/interpreter/interpret.py`) |
+| Tests (`cargo test`) | **76 passing** (25 unit + 32 conformance + 19 e2e), 0 failing |
+| Stage A (working core) | **Substantially complete** — lexer, parser, type checker, MIR, codegen, object emission, and differential suite all functional |
+| Stage B (production platform) | **Partially implemented** — `len`/`type`/`str` now work end-to-end via NaN-boxed packed strings (up to 4 ASCII chars + uncapped length), `--pkg`, `--profile`, `--target`, and DWARF v4 sections work; however, LSP, formatter, linter, full stdlib, and full language spec (`struct`, `enum`, `match`, `for`, `trait`, `impl`, ownership/borrow checking) are **not implemented** |
+| Stage C (self-hosting/trust) | **Not started** — no Omni-written compiler, no Stage 0–3 bootstrap, no DDC, no reproducible-build verification |
+| Reference interpreter path | `src/interpret.py` |
 
-**Bottom line:** The compiler builds and its full test suite passes. The code is internally consistent and well-tested for the subset it covers. However, multiple status documents overstate completion (Stage B is claimed complete on `main` while `len`/`type`/`str` are stubs), and Stage C plus most of the perpetual goal's assurance requirements (requirements traceability, formal semantics, DDC, self-hosting, reproducibility verification, SBOM, signing) are unimplemented.
+**Bottom line:** The compiler builds and all 76 tests pass. The `len`/`type`/`str` packed-string implementation and `TypeChecker` nested scoping (`scopes: Vec<HashMap<String, Type>>`) are now on `main`. However, Stage B is still incomplete relative to `docs/omni-perpetual-goal.md` (no LSP, formatter, linter, full stdlib, or ownership/borrow checker), and Stage C (self-hosting, DDC, formal semantics, SBOM, signing) is unstarted.
 
 ---
 

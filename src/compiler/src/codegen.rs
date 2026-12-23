@@ -381,7 +381,12 @@ fn emit_inst(
         Inst::Mod { dst, lhs, rhs } => {
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
-            let val = builder.ins().srem(l, r);
+            let val = f64_binop(builder, l, r, |b, lf, rf| {
+                let q = b.ins().fdiv(lf, rf);
+                let qt = b.ins().trunc(q);
+                let prod = b.ins().fmul(qt, rf);
+                b.ins().fsub(lf, prod)
+            });
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
@@ -535,6 +540,11 @@ fn emit_inst(
         Inst::Bind { src, .. } => {
             let _val = value_to_crane(builder, declared, defined, src)?;
             Ok(Value::Register(0))
+        }
+        Inst::Copy { dst, src } => {
+            let val = value_to_crane(builder, declared, defined, src)?;
+            store_var(builder, declared, defined, dst, val);
+            Ok(dst.clone())
         }
         Inst::LoadLocal { dst, .. } => {
             let val = builder.ins().iconst(types::I64, 0);

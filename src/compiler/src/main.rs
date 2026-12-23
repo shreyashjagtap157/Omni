@@ -25,53 +25,8 @@ fn compile_to_object(
     profile: bool,
     target: Option<Triple>,
 ) -> Vec<u8> {
-    let mut lexer = omni_compiler::Lexer::new(source.to_string());
-    let tokens = lexer.lex();
-
-    let mut parser = omni_compiler::parser::Parser::new(tokens);
-    let stmts = parser.parse_program().unwrap_or_else(|e| {
-        eprintln!("error: parse failed: {e}");
-        process::exit(1);
-    });
-
-    let mut tc = omni_compiler::TypeChecker::new();
-    for stmt in &stmts {
-        tc.check_statement(stmt);
-    }
-    if tc.has_errors() {
-        for err in tc.errors() {
-            eprintln!("error: {}", err.message);
-        }
-        process::exit(1);
-    }
-
-    let builder = omni_compiler::mir::MirBuilder::new();
-    let mut module = builder.build(&stmts).unwrap_or_else(|e| {
-        eprintln!("error: MIR lowering failed: {e}");
-        process::exit(1);
-    });
-
-    omni_compiler::mir::optimize(&mut module).unwrap();
-
-    // Instrument MIR for profiling when requested.
-    if profile {
-        omni_compiler::profiling::instrument(&mut module);
-    }
-
-    let cg = match target {
-        Some(triple) => omni_compiler::codegen::Codegen::new_for_target(triple),
-        None => omni_compiler::codegen::Codegen::new(),
-    }
-    .unwrap_or_else(|e| {
-        eprintln!("error: codegen init failed: {:?}", e);
-        process::exit(1);
-    });
-    let product = cg.compile_module(&module, export_main).unwrap_or_else(|e| {
-        eprintln!("error: codegen failed: {:?}", e);
-        process::exit(1);
-    });
-    product.emit().unwrap_or_else(|e| {
-        eprintln!("error: object emission failed: {e}");
+    omni_compiler::compile_with_options(source, target, export_main, profile).unwrap_or_else(|e| {
+        eprintln!("error: {}", e.message);
         process::exit(1);
     })
 }

@@ -40,6 +40,17 @@ impl From<codegen::CodegenError> for CompilerError {
 /// module symbol (true for the main program, false for library/dependency
 /// objects linked together).
 pub fn compile(source: &str, target: Option<Triple>, export_main: bool) -> CompilerResult<Vec<u8>> {
+    compile_with_options(source, target, export_main, false)
+}
+
+/// Compile an Omni source string to object file bytes with optional MIR
+/// profiling instrumentation.
+pub fn compile_with_options(
+    source: &str,
+    target: Option<Triple>,
+    export_main: bool,
+    profile: bool,
+) -> CompilerResult<Vec<u8>> {
     let mut lexer = Lexer::new(source.to_string());
     let tokens = lexer.lex();
 
@@ -66,6 +77,10 @@ pub fn compile(source: &str, target: Option<Triple>, export_main: bool) -> Compi
     mir::optimize(&mut module).map_err(|e| CompilerError {
         message: format!("optimize: {e}"),
     })?;
+
+    if profile {
+        profiling::instrument(&mut module);
+    }
 
     let cg = match target {
         Some(triple) => codegen::Codegen::new_for_target(triple),
@@ -232,13 +247,10 @@ impl Lexer {
                 token: Token::LeftBrace,
                 location: loc,
             }),
-            '}' => {
-                self.advance(); // Move past closing brace
-                Some(TokenWithLoc {
-                    token: Token::RightBrace,
-                    location: loc,
-                })
-            }
+            '}' => Some(TokenWithLoc {
+                token: Token::RightBrace,
+                location: loc,
+            }),
             '[' => Some(TokenWithLoc {
                 token: Token::LeftBracket,
                 location: loc,
@@ -317,16 +329,40 @@ impl Lexer {
                 token: Token::Slashes,
                 location: loc,
             }),
+            '%' => Some(TokenWithLoc {
+                token: Token::Percent,
+                location: loc,
+            }),
 
             // Comparators
-            '<' => Some(TokenWithLoc {
-                token: Token::Less,
-                location: loc,
-            }),
-            '>' => Some(TokenWithLoc {
-                token: Token::Greater,
-                location: loc,
-            }),
+            '<' => {
+                if self.peek() == '=' {
+                    self.advance();
+                    Some(TokenWithLoc {
+                        token: Token::LessEqual,
+                        location: loc,
+                    })
+                } else {
+                    Some(TokenWithLoc {
+                        token: Token::Less,
+                        location: loc,
+                    })
+                }
+            }
+            '>' => {
+                if self.peek() == '=' {
+                    self.advance();
+                    Some(TokenWithLoc {
+                        token: Token::GreaterEqual,
+                        location: loc,
+                    })
+                } else {
+                    Some(TokenWithLoc {
+                        token: Token::Greater,
+                        location: loc,
+                    })
+                }
+            }
             '=' => {
                 if self.peek() == '=' {
                     self.advance();

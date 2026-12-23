@@ -255,6 +255,7 @@ fn lower_inst(inst: &crate::mir::Inst, next_reg: &mut u32) -> Result<Vec<LInst>,
         // Pure control-flow / bookkeeping: no LIR instruction emitted here,
         // handled at the terminator level.
         crate::mir::Inst::Bind { .. }
+        | crate::mir::Inst::Copy { .. }
         | crate::mir::Inst::LoadLocal { .. }
         | crate::mir::Inst::Jump { .. }
         | crate::mir::Inst::JumpIfFalse { .. }
