@@ -41,6 +41,18 @@ impl Parser {
         if self.match_keyword("use") {
             return self.use_declaration();
         }
+        if self.match_keyword("struct") {
+            return self.struct_declaration();
+        }
+        if self.match_keyword("enum") {
+            return self.enum_declaration();
+        }
+        if self.match_keyword("trait") {
+            return self.trait_declaration();
+        }
+        if self.match_keyword("impl") {
+            return self.impl_declaration();
+        }
         self.statement()
     }
 
@@ -110,6 +122,60 @@ impl Parser {
         Ok(Stmt::Use { path, alias })
     }
 
+    fn struct_declaration(&mut self) -> Result<Stmt, String> {
+        let name = self.expect_identifier()?;
+        self.expect_token(&Token::LeftBrace, "'{'")?;
+        let mut fields = Vec::new();
+        while !self.match_token(&Token::RightBrace) && !self.is_at_end() {
+            let fname = self.expect_identifier()?;
+            self.expect_token(&Token::Colon, "':'")?;
+            let fty = self.parse_type()?;
+            fields.push((fname, fty));
+            let _ = self.match_token(&Token::Comma);
+        }
+        Ok(Stmt::Struct { name, fields })
+    }
+
+    fn enum_declaration(&mut self) -> Result<Stmt, String> {
+        let name = self.expect_identifier()?;
+        self.expect_token(&Token::LeftBrace, "'{'")?;
+        let mut variants = Vec::new();
+        while !self.match_token(&Token::RightBrace) && !self.is_at_end() {
+            variants.push(self.expect_identifier()?);
+            let _ = self.match_token(&Token::Comma);
+        }
+        Ok(Stmt::Enum { name, variants })
+    }
+
+    fn trait_declaration(&mut self) -> Result<Stmt, String> {
+        let name = self.expect_identifier()?;
+        self.expect_token(&Token::LeftBrace, "'{'")?;
+        let mut methods = Vec::new();
+        while !self.match_token(&Token::RightBrace) && !self.is_at_end() {
+            if self.match_keyword("fn") {
+                methods.push(self.expect_identifier()?);
+                self.expect_token(&Token::LeftParen, "'('")?;
+                while !self.match_token(&Token::RightParen) && !self.is_at_end() {
+                    self.advance();
+                }
+                let _ = self.match_token(&Token::Semicolon);
+            } else {
+                self.advance();
+            }
+        }
+        Ok(Stmt::Trait { name, methods })
+    }
+
+    fn impl_declaration(&mut self) -> Result<Stmt, String> {
+        let target = self.expect_identifier()?;
+        self.expect_token(&Token::LeftBrace, "'{'")?;
+        let mut methods = Vec::new();
+        while !self.match_token(&Token::RightBrace) && !self.is_at_end() {
+            methods.push(self.declaration()?);
+        }
+        Ok(Stmt::Impl { target, methods })
+    }
+
     /// Parse a `::`-separated path: `foo::bar::baz`.
     fn parse_path(&mut self) -> Result<Vec<String>, String> {
         let first = self.expect_identifier()?;
@@ -131,6 +197,9 @@ impl Parser {
         }
         if self.match_keyword("while") {
             return self.while_statement();
+        }
+        if self.match_keyword("for") {
+            return self.for_statement();
         }
         if self.match_keyword("break") {
             self.consume_semicolon()?;
@@ -188,6 +257,24 @@ impl Parser {
         let condition = self.expression()?;
         let body = self.block_or_single_stmt()?;
         Ok(Stmt::While { condition, body })
+    }
+
+    fn for_statement(&mut self) -> Result<Stmt, String> {
+        let var = self.expect_identifier()?;
+        if !self.match_keyword("in") {
+            return Err("expected 'in' after loop variable".to_string());
+        }
+        let start = self.expression()?;
+        self.expect_token(&Token::Dot, "'.'")?;
+        self.expect_token(&Token::Dot, "'.'")?;
+        let end = self.expression()?;
+        let body = self.block_or_single_stmt()?;
+        Ok(Stmt::For {
+            var,
+            start,
+            end,
+            body,
+        })
     }
 
     fn return_statement(&mut self) -> Result<Stmt, String> {
@@ -335,6 +422,22 @@ impl Parser {
         if self.match_token(&Token::Identifier(String::new())) {
             let tok = self.previous();
             if let Token::Identifier(name) = tok.token {
+                if self.match_keyword("match") {
+                    let scrutinee = self.expression()?;
+                    self.expect_token(&Token::LeftBrace, "'{'")?;
+                    let mut arms = Vec::new();
+                    while !self.match_token(&Token::RightBrace) && !self.is_at_end() {
+                        let pat = self.expression()?;
+                        self.expect_token(&Token::FatArrow, "'=>'")?;
+                        let body = self.expression()?;
+                        arms.push((pat, body));
+                        let _ = self.match_token(&Token::Comma);
+                    }
+                    return Ok(Expr::Match {
+                        scrutinee: Box::new(scrutinee),
+                        arms,
+                    });
+                }
                 if self.match_token(&Token::LeftParen) {
                     return self.finish_call(Expr::Variable(name));
                 }
@@ -364,10 +467,42 @@ impl Parser {
             return Ok(Expr::Array(elems));
         }
         if self.match_keyword("type") {
+            if self.match_keyword("match") {
+                let scrutinee = self.expression()?;
+                self.expect_token(&Token::LeftBrace, "'{'")?;
+                let mut arms = Vec::new();
+                while !self.match_token(&Token::RightBrace) && !self.is_at_end() {
+                    let pat = self.expression()?;
+                    self.expect_token(&Token::FatArrow, "'=>'")?;
+                    let body = self.expression()?;
+                    arms.push((pat, body));
+                    let _ = self.match_token(&Token::Comma);
+                }
+                return Ok(Expr::Match {
+                    scrutinee: Box::new(scrutinee),
+                    arms,
+                });
+            }
             if self.match_token(&Token::LeftParen) {
                 return self.finish_call(Expr::Variable("type".to_string()));
             }
             return Ok(Expr::Variable("type".to_string()));
+        }
+        if self.match_keyword("match") {
+            let scrutinee = self.expression()?;
+            self.expect_token(&Token::LeftBrace, "'{'")?;
+            let mut arms = Vec::new();
+            while !self.match_token(&Token::RightBrace) && !self.is_at_end() {
+                let pat = self.expression()?;
+                self.expect_token(&Token::FatArrow, "'=>'")?;
+                let body = self.expression()?;
+                arms.push((pat, body));
+                let _ = self.match_token(&Token::Comma);
+            }
+            return Ok(Expr::Match {
+                scrutinee: Box::new(scrutinee),
+                arms,
+            });
         }
         if self.match_token(&Token::LeftParen) {
             let expr = self.expression()?;

@@ -63,6 +63,13 @@ pub fn lint_source(source: &str) -> Vec<String> {
             for err in tc.errors() {
                 warnings.push(format!("type: {}", err.message));
             }
+            for window in stmts.windows(2) {
+                if matches!(window[0], Stmt::Return(_) | Stmt::Break | Stmt::Continue) {
+                    warnings.push(
+                        "lint: unreachable statement after return/break/continue".to_string(),
+                    );
+                }
+            }
         }
         Err(e) => warnings.push(format!("parse: {e}")),
     }
@@ -584,6 +591,10 @@ pub enum Expr {
     Index {
         target: Box<Expr>,
         index: Box<Expr>,
+    },
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<(Expr, Expr)>,
     },
 }
 
@@ -1145,6 +1156,15 @@ impl TypeChecker {
                 self.check_expr(target);
                 self.check_expr(index);
                 Type::Any
+            }
+            Expr::Match { scrutinee, arms } => {
+                self.check_expr(scrutinee);
+                let mut ret_ty = Type::Unknown;
+                for (pat, body) in arms {
+                    self.check_expr(pat);
+                    ret_ty = self.check_expr(body);
+                }
+                ret_ty
             }
         }
     }

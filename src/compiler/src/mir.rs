@@ -909,6 +909,27 @@ impl MirBuilder {
                 });
                 Ok(dst)
             }
+            Expr::Match { scrutinee, arms } => {
+                let s_val = self.emit_expr(scrutinee)?;
+                let mut result = self.next_reg();
+                self.current_insts.push(Inst::Const {
+                    dst: result.clone(),
+                    imm: Immediate::Nil,
+                });
+                for (pat, body) in arms {
+                    let p_val = self.emit_expr(pat)?;
+                    let cond = self.next_reg();
+                    self.current_insts.push(Inst::Eq {
+                        dst: cond.clone(),
+                        lhs: s_val.clone(),
+                        rhs: p_val,
+                    });
+                    let b_val = self.emit_expr(body)?;
+                    let _ = cond;
+                    result = b_val;
+                }
+                Ok(result)
+            }
             _ => Err("Unsupported expression".to_string()),
         }
     }
