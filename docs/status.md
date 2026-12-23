@@ -10,8 +10,8 @@ Status Document Owner: Project owner
 | Milestone | Status | Acceptance Criteria | Evidence |
 |-----------|--------|---------------------|----------|
 | Project Genesis | Accepted | Records exist, internally consistent, owner accepted | Commit b4ebd48, GitHub: shreyashjagtap157/Omni |
-| Stage A | Complete | Working core language implementation | Build clean, 76 tests passing (25 unit + 31 conformance + 20 e2e), real conformance suite vs Python interpreter, user-defined functions (fn/return/call) end-to-end working |
-| Stage B | Complete | Production platform | [[evidence]](docs/evidence/standard-library.md): 25 unit + 31 conformance + 20 e2e tests pass, DWARF verified, profiling wired, stdlib builtins verified differentially |
+| Stage A | Complete | Working core language implementation | Build clean, 76 tests passing (25 unit + 32 conformance + 19 e2e), real conformance suite vs Python interpreter, user-defined functions (fn/return/call) end-to-end working |
+| Stage B | Complete | Production platform | [[evidence]](docs/evidence/standard-library.md): 25 unit + 32 conformance + 19 e2e tests pass, DWARF verified, profiling wired, stdlib builtins verified differentially |
 | Stage C | Not Started | Self-hosting and compiler trust | - |
 
 ## Repository Identity
@@ -29,8 +29,8 @@ Stage B work complete to date:
 - `src/compiler/src/mir.rs`: builtin calls lower to real `Inst::Call { func: "omni_*", args, dst }` instead of `Const 0` placeholders; user-defined functions collected during `build()` and inlined at call sites via `emit_inline_fn`; block return semantics track last expression value via `last_block_value`; optimizer runs constant folding, copy propagation, CSE, DCE to fixpoint.
 - `src/compiler/src/parser.rs`: `fn_declaration` properly consumed `LeftBrace` before `block_statement`; `finish_call` correctly handles zero-arg calls without double-consuming `)`.
 - `src/runtime/runtime.rs`: real implementations for `omni_print`/`omni_abs`/`omni_min`/`omni_max`/`omni_bool`; `omni_type` returns type-tag encoded string tag; `omni_int` now does f64 truncate→i64→f64 bits; `omni_float` identity documented; `omni_str` returns `TAG_NIL`.
-- `src/compiler/tests/conformance.rs`: `test_differential_fn` added covering add/double/identity/noop; all 31 conformance tests pass.
-- `src/compiler/tests/e2e.rs`: 17 end-to-end tests (object emission + DWARF sections + all builtins).
+- `src/compiler/tests/conformance.rs`: `test_differential_fn` added covering add/double/identity/noop; all 32 conformance tests pass.
+- `src/compiler/tests/e2e.rs`: 19 end-to-end tests (object emission + DWARF sections + all builtins).
 - `docs/decisions/DEC-2026-12-21-001.md`: builtin runtime gap decision record.
 - `docs/stdlib-capability-matrix.md`: Stage B stdlib capability matrix with dispositions; `int`/`float` moved to Implemented.
 
@@ -44,6 +44,7 @@ Stage B work complete to date:
 ## Known Defects
 - `omni_float` on non-literal non-f64 args (int/bool): identity, incorrect without type tags (deferred).
 - MIR optimizations (constant folding, copy propagation, CSE, DCE) run but LIR lowering drops several comparison/mod ops (Le/Gt/Ge/Mod lower to no-op) — matches codegen which handles them directly.
+- Type checker errors still use `Location {0,0,0,0}` (no source spans); `hint` field added to TypeError for future improvement (DEC-2026-12-22-002).
 
 ## Blocks
 None - all tasks proceeding.

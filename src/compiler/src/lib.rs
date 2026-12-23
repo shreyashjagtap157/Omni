@@ -498,6 +498,7 @@ pub enum Expr {
         left: Box<Expr>,
         op: Token,
         right: Box<Expr>,
+        location: Location,
     },
 
     /// Control flow
@@ -641,6 +642,8 @@ impl Type {
 pub struct TypeError {
     pub message: String,
     pub location: Location,
+    /// Optional hint for better error messages (e.g., expected type, found type)
+    pub hint: Option<String>,
 }
 
 /// Type checker.
@@ -713,6 +716,7 @@ impl TypeChecker {
                             line: 0,
                             column: 0,
                         },
+                        hint: None,
                     });
                 }
                 let then_ty = then_branch
@@ -738,6 +742,7 @@ impl TypeChecker {
                             line: 0,
                             column: 0,
                         },
+                        hint: None,
                     });
                 }
                 for stmt in body {
@@ -810,6 +815,7 @@ impl TypeChecker {
                                     line: 0,
                                     column: 0,
                                 },
+                                hint: None,
                             });
                             Type::Unknown
                         }
@@ -826,6 +832,7 @@ impl TypeChecker {
                                     line: 0,
                                     column: 0,
                                 },
+                                hint: None,
                             });
                             Type::Unknown
                         }
@@ -833,7 +840,12 @@ impl TypeChecker {
                     _ => inner,
                 }
             }
-            Expr::Binary { left, op, right } => {
+            Expr::Binary {
+                left,
+                op,
+                right,
+                location,
+            } => {
                 let left_ty = self.check_expr(left);
                 let right_ty = self.check_expr(right);
 
@@ -859,12 +871,11 @@ impl TypeChecker {
                                     "type mismatch in binary operation: {:?} vs {:?}",
                                     left_ty, right_ty
                                 ),
-                                location: Location {
-                                    start: 0,
-                                    end: 0,
-                                    line: 0,
-                                    column: 0,
-                                },
+                                location: *location,
+                                hint: Some(format!(
+                                    "operator {:?} requires operands of matching numeric types",
+                                    op
+                                )),
                             });
                             Type::Unknown
                         }
@@ -887,6 +898,7 @@ impl TypeChecker {
                             line: 0,
                             column: 0,
                         },
+                        hint: None,
                     });
                 }
                 let then_ty = self.check_expr(then_branch);

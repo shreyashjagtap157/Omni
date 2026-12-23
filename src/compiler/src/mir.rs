@@ -597,7 +597,12 @@ impl MirBuilder {
                 }
                 Ok(dst)
             }
-            Expr::Binary { left, op, right } => {
+            Expr::Binary {
+                left,
+                op,
+                right,
+                location: _,
+            } => {
                 let lhs = self.emit_expr(left)?;
                 let rhs = self.emit_expr(right)?;
                 let dst = self.next_reg();

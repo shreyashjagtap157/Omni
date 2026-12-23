@@ -7,14 +7,16 @@ use crate::{Expr, Stmt, Token, TokenWithLoc, Type};
 
 /// Parser over a slice of tokens with a current position.
 pub struct Parser {
-    tokens: Vec<Token>,
+    tokens: Vec<TokenWithLoc>,
     current: usize,
 }
 
 impl Parser {
     pub fn new(tokens_with_loc: Vec<TokenWithLoc>) -> Self {
-        let tokens: Vec<Token> = tokens_with_loc.into_iter().map(|t| t.token).collect();
-        Parser { tokens, current: 0 }
+        Parser {
+            tokens: tokens_with_loc,
+            current: 0,
+        }
     }
 
     /// Parse a full program: a sequence of statements.
@@ -213,12 +215,13 @@ impl Parser {
     fn equality(&mut self) -> Result<Expr, String> {
         let mut left = self.comparison()?;
         while self.match_any(&[Token::EqualEqual, Token::BangEqual]) {
-            let op = self.previous().clone();
+            let op = self.previous();
             let right = self.comparison()?;
             left = Expr::Binary {
                 left: Box::new(left),
-                op,
+                op: op.token,
                 right: Box::new(right),
+                location: op.location,
             };
         }
         Ok(left)
@@ -232,12 +235,13 @@ impl Parser {
             Token::Greater,
             Token::GreaterEqual,
         ]) {
-            let op = self.previous().clone();
+            let op = self.previous();
             let right = self.term()?;
             left = Expr::Binary {
                 left: Box::new(left),
-                op,
+                op: op.token,
                 right: Box::new(right),
+                location: op.location,
             };
         }
         Ok(left)
@@ -246,12 +250,13 @@ impl Parser {
     fn term(&mut self) -> Result<Expr, String> {
         let mut left = self.unary()?;
         while self.match_any(&[Token::Plus, Token::Minus, Token::Star, Token::Slashes]) {
-            let op = self.previous().clone();
+            let op = self.previous();
             let right = self.unary()?;
             left = Expr::Binary {
                 left: Box::new(left),
-                op,
+                op: op.token,
                 right: Box::new(right),
+                location: op.location,
             };
         }
         Ok(left)
@@ -259,7 +264,7 @@ impl Parser {
 
     fn unary(&mut self) -> Result<Expr, String> {
         if self.match_any(&[Token::Minus, Token::Bang]) {
-            let op = self.previous().clone();
+            let op = self.previous().token;
             let right = self.unary()?;
             return Ok(Expr::Unary {
                 op,
@@ -290,8 +295,8 @@ impl Parser {
     fn primary(&mut self) -> Result<Expr, String> {
         if self.match_any(&[Token::Number(0.0), Token::Boolean(false)]) {
             // Match sets previous to the matched token; reconstruct literal.
-            let tok = self.previous().clone();
-            return match tok {
+            let tok = self.previous();
+            return match tok.token {
                 Token::Number(n) => Ok(Expr::Number(n)),
                 Token::Boolean(b) => Ok(Expr::Boolean(b)),
                 _ => unreachable!(),
@@ -299,15 +304,15 @@ impl Parser {
         }
         if self.match_token(&Token::String(String::new())) {
             // String literal matched by token variant; extract value.
-            let tok = self.previous().clone();
-            if let Token::String(s) = tok {
+            let tok = self.previous();
+            if let Token::String(s) = tok.token {
                 return Ok(Expr::String(s));
             }
             unreachable!();
         }
         if self.match_token(&Token::Char('\0')) {
-            let tok = self.previous().clone();
-            if let Token::Char(c) = tok {
+            let tok = self.previous();
+            if let Token::Char(c) = tok.token {
                 return Ok(Expr::Char(c));
             }
             unreachable!();
@@ -322,8 +327,8 @@ impl Parser {
             return Ok(Expr::Nil);
         }
         if self.match_token(&Token::Identifier(String::new())) {
-            let tok = self.previous().clone();
-            if let Token::Identifier(name) = tok {
+            let tok = self.previous();
+            if let Token::Identifier(name) = tok.token {
                 if self.match_token(&Token::LeftParen) {
                     return self.finish_call(Expr::Variable(name));
                 }
@@ -353,7 +358,7 @@ impl Parser {
         let tok = self
             .peek()
             .ok_or_else(|| "unexpected end of input in type".to_string())?;
-        let ty = match tok {
+        let ty = match &tok.token {
             Token::Keyword(ref s) if s == "i64" => Type::I64,
             Token::Keyword(ref s) if s == "i32" => Type::I32,
             Token::Keyword(ref s) if s == "bool" => Type::Bool,
@@ -370,7 +375,11 @@ impl Parser {
     // ---- helpers ----
 
     fn match_keyword(&mut self, keyword: &str) -> bool {
-        if let Some(Token::Keyword(ref s)) = self.peek() {
+        if let Some(TokenWithLoc {
+            token: Token::Keyword(ref s),
+            ..
+        }) = self.peek()
+        {
             if s == keyword {
                 self.advance();
                 return true;
@@ -381,7 +390,7 @@ impl Parser {
 
     fn match_token(&mut self, expected: &Token) -> bool {
         match (self.peek(), expected) {
-            (Some(a), b) if std::mem::discriminant(a) == std::mem::discriminant(b) => {
+            (Some(a), b) if std::mem::discriminant(&a.token) == std::mem::discriminant(b) => {
                 self.advance();
                 true
             }
@@ -391,7 +400,7 @@ impl Parser {
 
     fn match_any(&mut self, kinds: &[Token]) -> bool {
         for kind in kinds {
-            if std::mem::discriminant(&self.peek().cloned().unwrap_or(Token::EOF))
+            if std::mem::discriminant(&self.peek().map(|t| t.token.clone()).unwrap_or(Token::EOF))
                 == std::mem::discriminant(kind)
             {
                 self.advance();
@@ -403,12 +412,18 @@ impl Parser {
 
     fn expect_identifier(&mut self) -> Result<String, String> {
         match self.peek() {
-            Some(Token::Identifier(ref name)) => {
+            Some(TokenWithLoc {
+                token: Token::Identifier(ref name),
+                ..
+            }) => {
                 let name = name.clone();
                 self.advance();
                 Ok(name)
             }
-            other => Err(format!("expected identifier, got {:?}", other)),
+            other => Err(format!(
+                "expected identifier, got {:?}",
+                other.map(|t| &t.token)
+            )),
         }
     }
 
@@ -424,11 +439,11 @@ impl Parser {
         self.expect_token(&Token::Semicolon, "';'")
     }
 
-    fn peek(&self) -> Option<&Token> {
+    fn peek(&self) -> Option<&TokenWithLoc> {
         self.tokens.get(self.current)
     }
 
-    fn previous(&self) -> Token {
+    fn previous(&self) -> TokenWithLoc {
         self.tokens[self.current.saturating_sub(1)].clone()
     }
 
@@ -439,7 +454,7 @@ impl Parser {
     }
 
     fn is_at_end(&self) -> bool {
-        matches!(self.peek(), Some(Token::EOF))
+        matches!(self.peek().map(|t| &t.token), Some(Token::EOF))
     }
 }
 
