@@ -13,7 +13,7 @@
 | DL-COMPILE-001 | `main` @ 4036489 | rustc 1.85.0 | Windows 11 x64 | `cargo build` | Clean compilation, no errors | Passed |
 | DL-FMT-001 | `main` @ 4036489 | rustfmt 1.85.0 | Windows 11 x64 | `cargo fmt --check` | No formatting issues | Passed |
 | DL-CLIPPY-001 | `main` @ 4036489 | clippy 0.1.5 | Windows 11 x64 | `cargo clippy --all-targets -D warnings` | No warnings as errors | Passed |
-| DL-TEST-001 | `main` @ 4036489 | 76 tests | Windows 11 x64 | `cargo test` | 76 passed, 0 failed (25 unit + 31 conformance + 20 e2e) | Passed |
+| DL-TEST-001 | `main` @ 4036489 | 76 tests | Windows 11 x64 | `cargo test` | 76 passed, 0 failed (25 unit + 32 conformance + 19 e2e) | Passed |
 
 **Evidence location:** `docs/evidence/standard-library/` (this directory).
 

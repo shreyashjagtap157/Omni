@@ -23,7 +23,7 @@ This file is the standing instruction set for every person and every AI agent (s
 | Target lexicon | target-lexicon 0.12 (`Triple::host()`) |
 | Reference interpreter | Python 3.10+, `src/interpret.py` |
 | Stage A | Complete (working core language; 25 unit tests) |
-| Stage B | Complete (production platform; 76 tests: 25 unit + 31 conformance + 20 e2e; full stdlib implemented) |
+| Stage B | Complete (production platform; 76 tests: 25 unit + 32 conformance + 19 e2e; full stdlib implemented) |
 | Stage C | Not Started (self-hosting and compiler trust) |
 
 ---
