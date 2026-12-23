@@ -76,6 +76,26 @@ pub extern "C" fn omni_str_concat(a: i64, b: i64) -> i64 {
     alloc_heap_string(format!("{sa}{sb}"))
 }
 
+#[no_mangle]
+pub extern "C" fn omni_file_write(path: i64, content: i64) -> i64 {
+    let p = value_to_string(path as u64);
+    let c = value_to_string(content as u64);
+    if std::fs::write(&p, &c).is_ok() {
+        TAG_BOOL_TRUE as i64
+    } else {
+        TAG_BOOL_FALSE as i64
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn omni_file_read(path: i64) -> i64 {
+    let p = value_to_string(path as u64);
+    match std::fs::read_to_string(&p) {
+        Ok(s) => alloc_heap_string(s),
+        Err(_) => TAG_NIL as i64,
+    }
+}
+
 fn value_to_string(bits: u64) -> String {
     if is_heap_string(bits) {
         get_heap_string(bits)

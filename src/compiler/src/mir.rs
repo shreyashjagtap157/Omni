@@ -790,6 +790,8 @@ impl MirBuilder {
                         "arr_new" => Some("omni_arr_new"),
                         "arr_push" => Some("omni_arr_push"),
                         "arr_get" => Some("omni_arr_get"),
+                        "file_write" => Some("omni_file_write"),
+                        "file_read" => Some("omni_file_read"),
                         _ => None,
                     };
                     if let Some(func) = builtin_func {
