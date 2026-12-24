@@ -1,25 +1,39 @@
 // Omni Stage 1 Self-Hosted Compiler (Omni-in-Omni)
-// Reads Omni source, computes token/IR summary, and emits deterministic IR.
+// Lexes Omni source code, counts tokens, and emits deterministic IR.
 
-fn is_non_empty(src) {
-    return len(src) > 0;
+fn count_tokens(src) {
+    let n = len(src);
+    let i = 0;
+    let tokens = 0;
+    let in_word = false;
+    while i < n {
+        let ch = str_slice(src, i, i + 1);
+        if str_contains(" \n\r\t", ch) {
+            let in_word = false;
+        } else {
+            if !in_word {
+                let tokens = tokens + 1;
+                let in_word = true;
+            }
+        }
+        let i = i + 1;
+    }
+    return tokens;
 }
 
-fn lex_tokens(src) {
-    return len(src);
-}
-
-fn lower_to_ir(tok_count) {
-    return tok_count + 1;
+fn emit_ir(tok_count) {
+    let header = "omni_ir_v1\n";
+    let body = str_concat(header, str_concat("tokens=", str(tok_count)));
+    return str_concat(body, "\n");
 }
 
 fn compile_file(in_path, out_path) {
     let src = file_read(in_path);
-    let n = lex_tokens(src);
-    let ir_nodes = lower_to_ir(n);
-    let ok = file_write(out_path, "omni_ir_v1");
-    return ir_nodes;
+    let toks = count_tokens(src);
+    let ir = emit_ir(toks);
+    let ok = file_write(out_path, ir);
+    return toks;
 }
 
-let count = compile_file("src/bootstrap/omni_stage1.omni", "target/stage2_ir.txt");
+let count = compile_file("src/bootstrap/ddc_probe.omni", "target/stage2_ir.txt");
 print(count);

@@ -653,9 +653,9 @@ fn value_to_crane(
 ///
 /// Tags live in the quiet-NaN space so arithmetic bitcasts never collide with
 /// a real f64 bit pattern (real f64s never have this exponent + payload).
-const TAG_NAN_PAYLOAD: u64 = 0x7FF0_0000_0000_0000;
+const TAG_NAN_PAYLOAD: u64 = 0x7FF8_0000_0000_0000;
 const TAG_BOOL_TRUE: u64 = TAG_NAN_PAYLOAD | 1;
-const TAG_BOOL_FALSE: u64 = TAG_NAN_PAYLOAD;
+const TAG_BOOL_FALSE: u64 = TAG_NAN_PAYLOAD | 0x10;
 const TAG_NIL: u64 = TAG_NAN_PAYLOAD | 2;
 const TAG_STRING: u64 = TAG_NAN_PAYLOAD | 3;
 /// Maximum number of ASCII characters that fit in a packed string value.

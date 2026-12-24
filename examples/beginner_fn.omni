@@ -1,0 +1,7 @@
+fn square(n) {
+    return n * n;
+}
+fn sum_sq(a, b) {
+    return square(a) + square(b);
+}
+print(sum_sq(3, 4));

@@ -25,9 +25,9 @@
 /// the 0x7FF0 tag so `is_packed_string` never collides with character data.
 /// 6-char type names ("number", "string") exceed the 4-char pack limit and
 /// use dedicated sentinel tags instead.
-const TAG_NAN_PAYLOAD: u64 = 0x7FF0_0000_0000_0000;
+const TAG_NAN_PAYLOAD: u64 = 0x7FF8_0000_0000_0000;
 const TAG_BOOL_TRUE: u64 = TAG_NAN_PAYLOAD | 1;
-const TAG_BOOL_FALSE: u64 = TAG_NAN_PAYLOAD;
+const TAG_BOOL_FALSE: u64 = TAG_NAN_PAYLOAD | 0x10;
 const TAG_NIL: u64 = TAG_NAN_PAYLOAD | 2;
 const TAG_STRING: u64 = TAG_NAN_PAYLOAD | 3;
 /// Sentinel for the type name `"number"` (6 chars, exceeds pack limit).
@@ -486,7 +486,7 @@ fn format_f64(f: f64) -> String {
 
 /// Check whether `bits` encodes a packed string value.
 fn is_packed_string(bits: u64) -> bool {
-    (bits & 0x7FF0_0000_0000_00FF) == TAG_STRING
+    (bits & 0x7FF8_0000_0000_00FF) == TAG_STRING
 }
 
 /// Extract the character count of a packed string value. Returns 0 if `bits`
@@ -614,7 +614,11 @@ pub extern "C" fn omni_str(v: i64) -> i64 {
         let f = f64::from_bits(bits);
         format_f64(f)
     };
-    pack_string_rust(&text)
+    if text.len() > MAX_PACKED_CHARS {
+        alloc_heap_string(text)
+    } else {
+        pack_string_rust(&text)
+    }
 }
 
 /// Convert a value to a boolean (0 or 1).

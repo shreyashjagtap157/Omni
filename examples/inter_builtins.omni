@@ -1,0 +1,13 @@
+print(len("hello"));
+print(type(42));
+print(type(true));
+print(type("hi"));
+print(type(nil));
+print(int(3.9));
+print(float(7));
+print(str(42));
+print(abs(-15));
+print(min(3, 7));
+print(max(3, 7));
+print(str_contains("omni-lang", "omni"));
+print(str_trim("  ok  "));

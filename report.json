@@ -1,0 +1,90 @@
+[
+  {
+    "category": "01_core",
+    "test": "01_01_hello",
+    "status": "PASS",
+    "reason": "",
+    "exit_code": 0,
+    "wall_ms": 1721,
+    "peak_rss_kb": 0.0,
+    "stdout": "Hello, World!",
+    "stderr": ""
+  },
+  {
+    "category": "01_core",
+    "test": "01_02_arithmetic",
+    "status": "PASS",
+    "reason": "",
+    "exit_code": 0,
+    "wall_ms": 269,
+    "peak_rss_kb": 0.0,
+    "stdout": "14.0\n7.0\n2.0\n20.0",
+    "stderr": ""
+  },
+  {
+    "category": "01_core",
+    "test": "01_03_overflow",
+    "status": "PASS",
+    "reason": "",
+    "exit_code": 0,
+    "wall_ms": 267,
+    "peak_rss_kb": 0.0,
+    "stdout": "9007199254740992.0",
+    "stderr": ""
+  },
+  {
+    "category": "01_core",
+    "test": "01_04_div_zero",
+    "status": "PASS",
+    "reason": "",
+    "exit_code": 0,
+    "wall_ms": 288,
+    "peak_rss_kb": 0.0,
+    "stdout": "inf",
+    "stderr": ""
+  },
+  {
+    "category": "01_core",
+    "test": "01_06_logic",
+    "status": "PASS",
+    "reason": "",
+    "exit_code": 0,
+    "wall_ms": 345,
+    "peak_rss_kb": 0.0,
+    "stdout": "true\ntrue\ntrue\nfalse\ntrue",
+    "stderr": ""
+  },
+  {
+    "category": "01_core",
+    "test": "01_07_scoping",
+    "status": "PASS",
+    "reason": "",
+    "exit_code": 0,
+    "wall_ms": 281,
+    "peak_rss_kb": 0.0,
+    "stdout": "20.0\n10.0",
+    "stderr": ""
+  },
+  {
+    "category": "01_core",
+    "test": "01_08_branching",
+    "status": "PASS",
+    "reason": "",
+    "exit_code": 0,
+    "wall_ms": 263,
+    "peak_rss_kb": 0.0,
+    "stdout": "20.0",
+    "stderr": ""
+  },
+  {
+    "category": "01_core",
+    "test": "01_10_recursion",
+    "status": "FAIL",
+    "reason": "Output mismatch: expected '3628800.0', got '0.0'",
+    "exit_code": 0,
+    "wall_ms": 274,
+    "peak_rss_kb": 0.0,
+    "stdout": "0.0",
+    "stderr": ""
+  }
+]

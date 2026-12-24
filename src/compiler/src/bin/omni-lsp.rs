@@ -4,9 +4,68 @@
 //! `textDocument/didChange`, `shutdown`, and `exit`, publishing real
 //! `Lexer` + `Parser` + `TypeChecker` diagnostics.
 
-use omni_compiler::{parser::Parser, Lexer, TypeChecker};
+use omni_compiler::{parser::Parser, Lexer, Stmt, TypeChecker};
 use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Write};
+
+fn collect_symbols(source: &str) -> Vec<(String, u32)> {
+    let mut syms = Vec::new();
+    let tokens = Lexer::new(source.to_string()).lex();
+    if let Ok(stmts) = Parser::new(tokens).parse_program() {
+        for s in &stmts {
+            match s {
+                Stmt::Fn { name, .. } => syms.push((name.clone(), 3)),
+                Stmt::Struct { name, .. } => syms.push((name.clone(), 22)),
+                Stmt::Enum { name, .. } => syms.push((name.clone(), 13)),
+                Stmt::Trait { name, .. } => syms.push((name.clone(), 8)),
+                Stmt::Let { name, .. } => syms.push((name.clone(), 6)),
+                _ => {}
+            }
+        }
+    }
+    syms
+}
+
+fn word_at_position(source: &str, line: usize, character: usize) -> Option<String> {
+    let target_line = source.lines().nth(line)?;
+    let bytes = target_line.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let idx = character.min(bytes.len().saturating_sub(1));
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    if !is_ident(bytes[idx]) {
+        return None;
+    }
+    let mut start = idx;
+    while start > 0 && is_ident(bytes[start - 1]) {
+        start -= 1;
+    }
+    let mut end = idx + 1;
+    while end < bytes.len() && is_ident(bytes[end]) {
+        end += 1;
+    }
+    Some(target_line[start..end].to_string())
+}
+
+fn find_symbol_line(source: &str, name: &str) -> Option<(usize, usize)> {
+    for (line_idx, line) in source.lines().enumerate() {
+        let trimmed = line.trim_start();
+        for kw in ["fn ", "struct ", "enum ", "trait ", "let "] {
+            if let Some(rest) = trimmed.strip_prefix(kw) {
+                let ident: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                if ident == name {
+                    let col = line.find(name).unwrap_or(0);
+                    return Some((line_idx, col));
+                }
+            }
+        }
+    }
+    None
+}
 
 fn send_msg(stdout: &mut io::Stdout, body: &str) {
     let _ = write!(stdout, "Content-Length: {}\r\n\r\n{}", body.len(), body);
@@ -144,11 +203,25 @@ fn main() {
                 .as_str()
                 .unwrap_or_default()
                 .to_string();
-            let diag_count = documents
-                .get(&uri)
-                .map(|t| compute_diagnostics(t).len())
-                .unwrap_or(0);
-            let info = format!("Omni document ({diag_count} diagnostics)");
+            let line = parsed["params"]["position"]["line"].as_u64().unwrap_or(0) as usize;
+            let character = parsed["params"]["position"]["character"]
+                .as_u64()
+                .unwrap_or(0) as usize;
+            let info = if let Some(text) = documents.get(&uri) {
+                if let Some(word) = word_at_position(text, line, character) {
+                    if let Some((def_line, _)) = find_symbol_line(text, &word) {
+                        format!("`{word}` — defined at line {}", def_line + 1)
+                    } else {
+                        let diag_count = compute_diagnostics(text).len();
+                        format!("`{word}` — Omni document ({diag_count} diagnostics)")
+                    }
+                } else {
+                    let diag_count = compute_diagnostics(text).len();
+                    format!("Omni document ({diag_count} diagnostics)")
+                }
+            } else {
+                "Omni document (0 diagnostics)".to_string()
+            };
             send_msg(
                 &mut stdout,
                 &format!(
@@ -161,18 +234,47 @@ fn main() {
                 .as_str()
                 .unwrap_or_default()
                 .to_string();
+            let line = parsed["params"]["position"]["line"].as_u64().unwrap_or(0) as usize;
+            let character = parsed["params"]["position"]["character"]
+                .as_u64()
+                .unwrap_or(0) as usize;
+            let (def_line, def_col) = documents
+                .get(&uri)
+                .and_then(|text| {
+                    word_at_position(text, line, character).and_then(|w| find_symbol_line(text, &w))
+                })
+                .unwrap_or((0, 0));
             send_msg(
                 &mut stdout,
                 &format!(
-                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"uri":"{}","range":{{"start":{{"line":0,"character":0}},"end":{{"line":0,"character":0}}}}}}}}"#,
+                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"uri":"{}","range":{{"start":{{"line":{def_line},"character":{def_col}}},"end":{{"line":{def_line},"character":{def_col}}}}}}}}}"#,
                     escape_json(&uri)
                 ),
             );
         } else if method == "textDocument/completion" {
+            let uri = parsed["params"]["textDocument"]["uri"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let mut items: Vec<String> = [
+                "print", "len", "type", "str", "int", "float", "bool", "abs", "min", "max",
+            ]
+            .iter()
+            .map(|b| format!(r#"{{"label":"{b}","kind":3}}"#))
+            .collect();
+            if let Some(text) = documents.get(&uri) {
+                for (name, kind) in collect_symbols(text) {
+                    items.push(format!(
+                        r#"{{"label":"{}","kind":{kind}}}"#,
+                        escape_json(&name)
+                    ));
+                }
+            }
             send_msg(
                 &mut stdout,
                 &format!(
-                    r#"{{"jsonrpc":"2.0","id":{id},"result":[{{"label":"print","kind":3}},{{"label":"len","kind":3}},{{"label":"type","kind":3}},{{"label":"str","kind":3}},{{"label":"int","kind":3}},{{"label":"float","kind":3}}]}}"#
+                    r#"{{"jsonrpc":"2.0","id":{id},"result":[{}]}}"#,
+                    items.join(",")
                 ),
             );
         } else if method == "shutdown" {
@@ -184,5 +286,29 @@ fn main() {
         } else if method == "exit" {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_collect_symbols_and_diagnostics() {
+        let src = "fn add(a, b) { return a + b; }\nlet x = 1;\n";
+        let syms = collect_symbols(src);
+        assert!(syms.iter().any(|(n, _)| n == "add"));
+        assert!(syms.iter().any(|(n, _)| n == "x"));
+        assert!(compute_diagnostics(src).is_empty());
+        assert!(!compute_diagnostics("let = ;").is_empty());
+    }
+
+    #[test]
+    fn test_word_at_position_and_definition_lookup() {
+        let src = "fn add(a, b) { return a + b; }\nlet res = add(1, 2);\n";
+        assert_eq!(word_at_position(src, 1, 10).as_deref(), Some("add"));
+        assert_eq!(find_symbol_line(src, "add"), Some((0, 3)));
+        assert_eq!(find_symbol_line(src, "res"), Some((1, 4)));
+        assert_eq!(find_symbol_line(src, "missing"), None);
     }
 }

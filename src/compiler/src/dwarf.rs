@@ -23,11 +23,14 @@ const ADDRESS_SIZE: u8 = 8;
 /// DWARF 4 tag constants.
 const DW_TAG_COMPILE_UNIT: u64 = 0x11;
 const DW_TAG_SUBPROGRAM: u64 = 0x2e;
+const DW_TAG_BASE_TYPE: u64 = 0x24;
 
 /// DWARF 4 attribute constants.
 const DW_AT_PRODUCER: u64 = 0x03;
 const DW_AT_LANGUAGE: u64 = 0x13;
 const DW_AT_NAME: u64 = 0x0e;
+const DW_AT_BYTE_SIZE: u64 = 0x0b;
+const DW_AT_ENCODING: u64 = 0x3e;
 const DW_AT_COMP_DIR: u64 = 0x1b;
 const DW_AT_LOW_PC: u64 = 0x11;
 const DW_AT_HIGH_PC: u64 = 0x12;
@@ -36,8 +39,12 @@ const DW_AT_EXTERNAL: u64 = 0x79;
 /// DWARF 4 form constants.
 const DW_FORM_ADDR: u64 = 0x01;
 const DW_FORM_DATA2: u64 = 0x05;
+const DW_FORM_DATA1: u64 = 0x0b;
 const DW_FORM_STRP: u64 = 0x19;
 const DW_FORM_FLAG_PRESENT: u64 = 0x1f;
+
+/// DWARF 4 base type encoding: signed integer.
+const DW_ATE_SIGNED: u8 = 0x05;
 
 /// Append an unsigned LEB128 value to `out`.
 fn write_uleb128(out: &mut Vec<u8>, mut value: u64) {
@@ -85,13 +92,12 @@ fn write_addr_le(out: &mut Vec<u8>, value: u64) {
 /// (already built) so attribute values can reference it with DW_FORM_STRP.
 fn build_debug_info(
     abbrev_offset: u32,
-    func_addr: u64,
-    func_size: u64,
+    funcs: &[(u32, u64, u64)],
     producer_strp: u32,
-    name_strp: u32,
     comp_dir_strp: u32,
 ) -> Vec<u8> {
     let mut die = Vec::new();
+    let (cu_name_strp, cu_low_pc, cu_size) = funcs.first().copied().unwrap_or((0, 0, 0));
 
     // Compilation unit DIE (abbrev code 1, has children).
     write_uleb128(&mut die, 1); // abbrev code
@@ -104,31 +110,46 @@ fn build_debug_info(
     write_u16_le(&mut die, 0x8001); // vendor language: Omni
     write_uleb128(&mut die, DW_AT_NAME);
     write_uleb128(&mut die, DW_FORM_STRP);
-    write_u32_le(&mut die, name_strp);
+    write_u32_le(&mut die, cu_name_strp);
     write_uleb128(&mut die, DW_AT_COMP_DIR);
     write_uleb128(&mut die, DW_FORM_STRP);
     write_u32_le(&mut die, comp_dir_strp);
     write_uleb128(&mut die, DW_AT_LOW_PC);
     write_uleb128(&mut die, DW_FORM_ADDR);
-    write_addr_le(&mut die, func_addr);
+    write_addr_le(&mut die, cu_low_pc);
     write_uleb128(&mut die, DW_AT_HIGH_PC);
     write_uleb128(&mut die, DW_FORM_ADDR);
-    write_addr_le(&mut die, func_addr + func_size);
+    write_addr_le(&mut die, cu_low_pc + cu_size);
 
-    // Subprogram DIE (abbrev code 2, no children).
-    write_uleb128(&mut die, 2); // abbrev code
-    write_uleb128(&mut die, DW_TAG_SUBPROGRAM);
+    // Subprogram DIEs (abbrev code 2, no children), one per function.
+    for &(name_strp, func_addr, func_size) in funcs {
+        write_uleb128(&mut die, 2); // abbrev code
+        write_uleb128(&mut die, DW_TAG_SUBPROGRAM);
+        write_uleb128(&mut die, DW_AT_NAME);
+        write_uleb128(&mut die, DW_FORM_STRP);
+        write_u32_le(&mut die, name_strp);
+        write_uleb128(&mut die, DW_AT_LOW_PC);
+        write_uleb128(&mut die, DW_FORM_ADDR);
+        write_addr_le(&mut die, func_addr);
+        write_uleb128(&mut die, DW_AT_HIGH_PC);
+        write_uleb128(&mut die, DW_FORM_ADDR);
+        write_addr_le(&mut die, func_addr + func_size);
+        write_uleb128(&mut die, DW_AT_EXTERNAL);
+        write_uleb128(&mut die, DW_FORM_FLAG_PRESENT);
+    }
+
+    // Base type DIE for Omni's 64-bit value representation (abbrev code 3).
+    write_uleb128(&mut die, 3);
+    write_uleb128(&mut die, DW_TAG_BASE_TYPE);
     write_uleb128(&mut die, DW_AT_NAME);
     write_uleb128(&mut die, DW_FORM_STRP);
-    write_u32_le(&mut die, name_strp);
-    write_uleb128(&mut die, DW_AT_LOW_PC);
-    write_uleb128(&mut die, DW_FORM_ADDR);
-    write_addr_le(&mut die, func_addr);
-    write_uleb128(&mut die, DW_AT_HIGH_PC);
-    write_uleb128(&mut die, DW_FORM_ADDR);
-    write_addr_le(&mut die, func_addr + func_size);
-    write_uleb128(&mut die, DW_AT_EXTERNAL);
-    write_uleb128(&mut die, DW_FORM_FLAG_PRESENT);
+    write_u32_le(&mut die, producer_strp);
+    write_uleb128(&mut die, DW_AT_BYTE_SIZE);
+    write_uleb128(&mut die, DW_FORM_DATA1);
+    die.push(8);
+    write_uleb128(&mut die, DW_AT_ENCODING);
+    write_uleb128(&mut die, DW_FORM_DATA1);
+    die.push(DW_ATE_SIGNED);
 
     // Terminator: end of the compilation unit's child list.
     die.push(0);
@@ -173,6 +194,15 @@ fn build_debug_abbrev() -> Vec<u8> {
     attr(&mut abbrev, DW_AT_EXTERNAL, DW_FORM_FLAG_PRESENT);
     end_abbrev_entry(&mut abbrev);
 
+    // Table for DW_TAG_BASE_TYPE (code 3, no children).
+    write_uleb128(&mut abbrev, 3);
+    write_uleb128(&mut abbrev, DW_TAG_BASE_TYPE);
+    abbrev.push(0); // no children
+    attr(&mut abbrev, DW_AT_NAME, DW_FORM_STRP);
+    attr(&mut abbrev, DW_AT_BYTE_SIZE, DW_FORM_DATA1);
+    attr(&mut abbrev, DW_AT_ENCODING, DW_FORM_DATA1);
+    end_abbrev_entry(&mut abbrev);
+
     // End of abbreviation table.
     abbrev.push(0);
     abbrev
@@ -189,6 +219,7 @@ fn end_abbrev_entry(out: &mut Vec<u8>) {
 }
 
 /// Build `.debug_str` bytes and record offsets for the attributes we use.
+#[allow(dead_code)]
 struct StrOffsets {
     producer: u32,
     name: u32,
@@ -231,26 +262,24 @@ pub fn emit_sections_multi(
     object: &mut Object,
     funcs: &[(&str, u64, u64)],
 ) -> (SectionId, SectionId, SectionId) {
-    let (func_name, func_addr, func_size) = funcs.first().copied().unwrap_or(("omni_main", 0, 0));
+    let (_first_name, func_addr, _func_size) =
+        funcs.first().copied().unwrap_or(("omni_main", 0, 0));
     let mut strs = Vec::new();
     add_string(&mut strs, "");
     let producer = add_string(&mut strs, "Omni compiler 0.1.0-alpha");
-    let name = add_string(&mut strs, func_name);
     let comp_dir = add_string(&mut strs, ".");
-    let offsets = StrOffsets {
-        producer,
-        name,
-        comp_dir,
-    };
+    let mut func_entries = Vec::with_capacity(funcs.len());
+    for &(name, addr, size) in funcs {
+        let name_strp = add_string(&mut strs, name);
+        func_entries.push((name_strp, addr, size));
+    }
     let str_bytes = strs;
     let abbrev_bytes = build_debug_abbrev();
     let info_bytes = build_debug_info(
         0, // .debug_abbrev is added first, so its table starts at offset 0
-        func_addr,
-        func_size,
-        offsets.producer,
-        offsets.name,
-        offsets.comp_dir,
+        &func_entries,
+        producer,
+        comp_dir,
     );
 
     let abbrev_id = object.add_section(b"".to_vec(), b".debug_abbrev".to_vec(), SectionKind::Debug);
@@ -307,7 +336,7 @@ mod tests {
     #[test]
     fn test_build_debug_sections_well_formed() {
         let (_info, abbrev, strs) = (
-            build_debug_info(0, 0x1000, 0x40, 1, 2, 3),
+            build_debug_info(0, &[(2, 0x1000, 0x40)], 1, 3),
             build_debug_abbrev(),
             build_debug_str().0,
         );

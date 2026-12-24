@@ -620,14 +620,15 @@ impl MirBuilder {
                 for s in then_branch {
                     self.emit_stmt(s)?;
                 }
+                let cur_then = self.current_block.take().unwrap_or(then_block);
                 let then_block_obj = Block {
-                    id: then_block.clone(),
+                    id: cur_then.clone(),
                     insts: std::mem::take(&mut self.current_insts),
                     terminator: Some(Terminator::Jump {
                         target: merge_block.clone(),
                     }),
                 };
-                self.blocks.insert(then_block, then_block_obj);
+                self.blocks.insert(cur_then, then_block_obj);
 
                 // Emit else block -> jump to merge.
                 self.current_block = Some(else_block.clone());
@@ -637,14 +638,15 @@ impl MirBuilder {
                         self.emit_stmt(s)?;
                     }
                 }
+                let cur_else = self.current_block.take().unwrap_or(else_block);
                 let else_block_obj = Block {
-                    id: else_block.clone(),
+                    id: cur_else.clone(),
                     insts: std::mem::take(&mut self.current_insts),
                     terminator: Some(Terminator::Jump {
                         target: merge_block.clone(),
                     }),
                 };
-                self.blocks.insert(else_block, else_block_obj);
+                self.blocks.insert(cur_else, else_block_obj);
 
                 // Continue in merge block.
                 self.current_block = Some(merge_block);
@@ -851,6 +853,10 @@ impl MirBuilder {
                         "arr_get" => Some("omni_arr_get"),
                         "file_write" => Some("omni_file_write"),
                         "file_read" => Some("omni_file_read"),
+                        "str_concat" => Some("omni_str_concat"),
+                        "str_trim" => Some("omni_str_trim"),
+                        "str_contains" => Some("omni_str_contains"),
+                        "str_slice" => Some("omni_str_slice"),
                         "tcp_connect" => Some("omni_tcp_connect"),
                         "tcp_send" => Some("omni_tcp_send"),
                         "tcp_recv" => Some("omni_tcp_recv"),

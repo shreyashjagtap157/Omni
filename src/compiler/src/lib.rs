@@ -243,7 +243,55 @@ fn format_expr(expr: &Expr) -> String {
             let args: Vec<String> = arguments.iter().map(format_expr).collect();
             format!("{}({})", format_expr(callee), args.join(", "))
         }
-        _ => "_".to_string(),
+        Expr::Unary { op, expr } => {
+            let op_s = match op {
+                Token::Minus => "-",
+                Token::Bang => "!",
+                _ => "?",
+            };
+            format!("{op_s}{}", format_expr(expr))
+        }
+        Expr::Array(elems) => {
+            let items: Vec<String> = elems.iter().map(format_expr).collect();
+            format!("[{}]", items.join(", "))
+        }
+        Expr::Index { target, index } => {
+            format!("{}[{}]", format_expr(target), format_expr(index))
+        }
+        Expr::FieldAccess { target, field } => {
+            format!("{}.{field}", format_expr(target))
+        }
+        Expr::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            let mut out = format!(
+                "if {} {{ {} }}",
+                format_expr(condition),
+                format_expr(then_branch)
+            );
+            if let Some(eb) = else_branch {
+                out.push_str(&format!(" else {{ {} }}", format_expr(eb)));
+            }
+            out
+        }
+        Expr::Loop { body } => format!("loop {{ {} }}", format_expr(body)),
+        Expr::Block(stmts) => {
+            let inner: Vec<String> = stmts.iter().map(|s| format_stmt(s, 0)).collect();
+            format!("{{ {} }}", inner.join(" "))
+        }
+        Expr::Match { scrutinee, arms } => {
+            let arm_strs: Vec<String> = arms
+                .iter()
+                .map(|(pat, body)| format!("{} => {}", format_expr(pat), format_expr(body)))
+                .collect();
+            format!(
+                "match {} {{ {} }}",
+                format_expr(scrutinee),
+                arm_strs.join(", ")
+            )
+        }
     }
 }
 
@@ -296,7 +344,9 @@ fn stmt_uses_var(stmt: &Stmt, target: &str) -> bool {
         Stmt::Expr(e) => expr_uses_var(e, target),
         Stmt::Return(Some(e)) => expr_uses_var(e, target),
         Stmt::Return(None) | Stmt::Break | Stmt::Continue | Stmt::Use { .. } => false,
-        Stmt::Block(ss) | Stmt::Mod { items: ss, .. } => ss.iter().any(|s| stmt_uses_var(s, target)),
+        Stmt::Block(ss) | Stmt::Mod { items: ss, .. } => {
+            ss.iter().any(|s| stmt_uses_var(s, target))
+        }
         Stmt::If {
             condition,
             then_branch,
@@ -1173,8 +1223,12 @@ impl TypeChecker {
                 Some(actual_ty)
             }
             Stmt::Expr(expr) => Some(self.check_expr(expr)),
-            Stmt::Return(_opt_expr) => {
-                None // Return expression handling in separate phase
+            Stmt::Return(opt_expr) => {
+                let ty = opt_expr
+                    .as_ref()
+                    .map(|e| self.check_expr(e))
+                    .unwrap_or(Type::Nil);
+                Some(ty)
             }
             Stmt::Block(stmts) => {
                 // Blocks reuse the enclosing environment (matching the
@@ -1435,6 +1489,10 @@ impl TypeChecker {
                             left_ty
                         } else if left_ty.is_numeric() && right_ty.is_numeric() {
                             Type::F64
+                        } else if left_ty == Type::Any || left_ty == Type::Unknown {
+                            right_ty
+                        } else if right_ty == Type::Any || right_ty == Type::Unknown {
+                            left_ty
                         } else {
                             self.errors.push(TypeError {
                                 message: format!(
@@ -1708,6 +1766,19 @@ mod tests {
     fn test_compile_library_api_rejects_type_error() {
         // string + number is a type mismatch: left isn't numeric.
         let result = compile("\"hello\" + 42;", None, true);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_format_source_preserves_all_exprs() {
+        let src = "let a = -1;\nlet b = !true;\nlet arr = [1, 2, 3];\nlet x = arr[0];\n";
+        let formatted = format_source(src);
+        assert_eq!(formatted, src);
+    }
+
+    #[test]
+    fn test_type_checker_checks_return_expr() {
+        let result = compile("fn bad() { return \"hello\" + 42; }", None, true);
         assert!(result.is_err());
     }
 }

@@ -1,0 +1,34 @@
+ M docs/AUDIT-REPORT.md
+ M docs/stage-b-release-profile.md
+ M docs/status.md
+ M src/bootstrap/omni_stage1.omni
+ M src/compiler/src/bin/omni-lsp.rs
+ M src/compiler/src/codegen.rs
+ M src/compiler/src/dwarf.rs
+ M src/compiler/src/lib.rs
+ M src/compiler/src/mir.rs
+ M src/compiler/src/package.rs
+ M src/compiler/src/parser.rs
+ M src/runtime/runtime.rs
+?? GAP_ANALYSIS.md
+?? LICENSE
+?? SELF_HOSTING_PLAN.md
+?? docs/evidence/stage-a-dirty-status.txt
+?? docs/evidence/stage-a-verification.md
+?? docs/evidence/stage-b-release-record.md
+?? docs/evidence/stage-b-sbom.txt
+?? docs/omni-perpetual-goal.v2.3.0.md
+?? examples/beginner_fn.omni
+?? examples/beginner_hello.omni
+?? examples/beginner_if.omni
+?? examples/beginner_math.omni
+?? examples/inter_arrays.omni
+?? examples/inter_builtins.omni
+?? examples/inter_recursion.omni
+?? examples/manual_full_test.omni
+?? report.json
+?? report.md
+?? run_validation.ps1
+?? scripts/manual_100_tests.ps1
+?? scripts/manual_50_tests.ps1
+?? tests/

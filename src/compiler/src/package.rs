@@ -118,35 +118,81 @@ pub fn resolve_dependencies(manifest_path: &Path) -> PackageResult<Vec<ResolvedD
 
     let mut deps = Vec::new();
     for (name, dep) in &manifest.dependencies {
-        let path = match dep {
-            Dependency::Detailed { path: Some(p), .. } => p,
-            Dependency::Simple { .. } | Dependency::Detailed { path: None, .. } => {
-                return Err(PackageError {
-                    message: format!(
-                        "dependency {name} has no local `path`; only path dependencies are supported in Phase 2"
-                    ),
-                });
+        let canonical = match dep {
+            Dependency::Detailed { path: Some(p), .. } => {
+                let resolved = manifest_dir.join(p);
+                // Sandbox: reject traversal outside the manifest's directory tree
+                // before touching the filesystem (the path may not exist yet).
+                if path_escapes(manifest_dir, &resolved) {
+                    return Err(PackageError {
+                        message: format!(
+                            "dependency {name} path {p} escapes manifest directory {manifest_dir:?}"
+                        ),
+                    });
+                }
+                resolved.canonicalize().map_err(|e| PackageError {
+                    message: format!("dependency path {resolved:?} does not exist: {e}"),
+                })?
+            }
+            Dependency::Simple { version } => {
+                resolve_registry_dep(manifest_dir, name, version, None)?
+            }
+            Dependency::Detailed {
+                version,
+                path: None,
+                registry,
+            } => {
+                let req = version.as_deref().unwrap_or("*");
+                resolve_registry_dep(manifest_dir, name, req, registry.as_deref())?
             }
         };
-        let resolved = manifest_dir.join(path);
-        // Sandbox: reject traversal outside the manifest's directory tree
-        // before touching the filesystem (the path may not exist yet).
-        if path_escapes(manifest_dir, &resolved) {
-            return Err(PackageError {
-                message: format!(
-                    "dependency {name} path {path} escapes manifest directory {manifest_dir:?}"
-                ),
-            });
-        }
-        let canonical = resolved.canonicalize().map_err(|e| PackageError {
-            message: format!("dependency path {resolved:?} does not exist: {e}"),
-        })?;
         deps.push(ResolvedDep {
             name: name.clone(),
             source_path: canonical,
         });
     }
     Ok(deps)
+}
+
+/// Resolve a registry dependency by searching `OMNI_REGISTRY_DIR` (if set)
+/// or `<manifest_dir>/.omni/registry/<name>/<version>/` for the highest
+/// semver version satisfying `version_req`.
+pub fn resolve_registry_dep(
+    manifest_dir: &Path,
+    name: &str,
+    version_req: &str,
+    _registry: Option<&str>,
+) -> PackageResult<PathBuf> {
+    let reg_root = std::env::var_os("OMNI_REGISTRY_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| manifest_dir.join(".omni").join("registry"));
+    let pkg_dir = reg_root.join(name);
+    let entries = fs::read_dir(&pkg_dir).map_err(|e| PackageError {
+        message: format!("registry package {name} not found in {pkg_dir:?}: {e}"),
+    })?;
+
+    let mut best: Option<((u64, u64, u64), PathBuf)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let ver_str = entry.file_name().to_string_lossy().to_string();
+        if let Ok(true) = version_satisfies(version_req, &ver_str) {
+            if let Ok(parsed) = parse_semver(&ver_str) {
+                if best.as_ref().is_none_or(|(b, _)| parsed > *b) {
+                    best = Some((parsed, path));
+                }
+            }
+        }
+    }
+
+    let (_, chosen) = best.ok_or_else(|| PackageError {
+        message: format!("no version of {name} satisfying {version_req} in {pkg_dir:?}"),
+    })?;
+    chosen.canonicalize().map_err(|e| PackageError {
+        message: format!("cannot canonicalize registry path {chosen:?}: {e}"),
+    })
 }
 
 /// Return true if `candidate` escapes `root` lexically (handles `..`
@@ -620,6 +666,39 @@ mod tests {
             .unwrap_err()
             .message
             .contains("escapes manifest directory"));
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn test_resolve_registry_dependency() {
+        let root = std::env::temp_dir().join(format!("omni_reg_test_{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let v1 = root
+            .join(".omni")
+            .join("registry")
+            .join("mylib")
+            .join("1.0.0");
+        let v2 = root
+            .join(".omni")
+            .join("registry")
+            .join("mylib")
+            .join("1.2.0");
+        fs::create_dir_all(&v1).unwrap();
+        fs::create_dir_all(&v2).unwrap();
+        write_manifest(&v1, "mylib", "1.0.0", &[]);
+        write_manifest(&v2, "mylib", "1.2.0", &[]);
+
+        let manifest_path = root.join("omni.toml");
+        fs::write(
+            &manifest_path,
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nmylib = { version = \"^1.0.0\" }\n",
+        )
+        .unwrap();
+
+        let deps = resolve_dependencies(&manifest_path).unwrap();
+        assert_eq!(deps.len(), 1);
+        assert_eq!(deps[0].name, "mylib");
+        assert!(deps[0].source_path.ends_with("1.2.0"));
         fs::remove_dir_all(&root).ok();
     }
 }
