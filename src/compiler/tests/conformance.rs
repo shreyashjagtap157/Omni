@@ -347,6 +347,13 @@ fn test_differential_fn() {
 }
 
 #[test]
+fn test_differential_recursion_fact() {
+    assert_compiler_matches_interpreter(
+        "fn fact(n) { if n <= 1 { return 1; } return n * fact(n - 1); }\nprint(fact(10));",
+    );
+}
+
+#[test]
 fn test_differential_comparisons() {
     assert_compiler_matches_interpreter("print(5 == 5);");
     assert_compiler_matches_interpreter("print(5 != 6);");

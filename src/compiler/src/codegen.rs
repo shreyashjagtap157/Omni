@@ -220,11 +220,7 @@ impl Codegen {
             let block = &blocks[block_id];
             builder.switch_to_block(*block_map.get(block_id).unwrap());
 
-            let mut defined: HashSet<u32> = if block_id == entry {
-                entry_defined.clone()
-            } else {
-                HashSet::new()
-            };
+            let mut defined: HashSet<u32> = entry_defined.clone();
 
             for inst in &block.insts {
                 emit_inst(&mut builder, &mut declared, &mut defined, &call_funcs, inst)?;
