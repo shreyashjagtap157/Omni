@@ -28,45 +28,6 @@ fn escape_json(s: &str) -> String {
     out
 }
 
-fn extract_json_string(msg: &str, key: &str) -> Option<String> {
-    let pattern = format!("\"{key}\":\"");
-    let start = msg.find(&pattern)? + pattern.len();
-    let rest = &msg[start..];
-    let mut out = String::new();
-    let mut chars = rest.chars();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('r') => out.push('\r'),
-                Some('t') => out.push('\t'),
-                Some('"') => out.push('"'),
-                Some('\\') => out.push('\\'),
-                Some(other) => out.push(other),
-                None => break,
-            }
-        } else if c == '"' {
-            return Some(out);
-        } else {
-            out.push(c);
-        }
-    }
-    None
-}
-
-fn extract_json_id(msg: &str) -> String {
-    if let Some(pos) = msg.find("\"id\":") {
-        let rest = msg[pos + 5..].trim_start();
-        let end = rest
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(rest.len());
-        if end > 0 {
-            return rest[..end].to_string();
-        }
-    }
-    "1".to_string()
-}
-
 fn compute_diagnostics(source: &str) -> Vec<(usize, usize, String)> {
     let mut diags = Vec::new();
     let tokens = Lexer::new(source.to_string()).lex();
@@ -142,27 +103,47 @@ fn main() {
             return;
         }
         let msg = String::from_utf8_lossy(&buf);
-        if msg.contains("\"initialize\"") {
-            let id = extract_json_id(&msg);
+        let parsed: serde_json::Value = match serde_json::from_str(&msg) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let method = parsed.get("method").and_then(|m| m.as_str()).unwrap_or("");
+        let id = parsed
+            .get("id")
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "1".to_string());
+        if method == "initialize" {
             send_msg(
                 &mut stdout,
                 &format!(
                     r#"{{"jsonrpc":"2.0","id":{id},"result":{{"capabilities":{{"textDocumentSync":1,"hoverProvider":true,"definitionProvider":true,"completionProvider":{{"triggerCharacters":[".",":"]}}}}}}}}"#
                 ),
             );
-        } else if msg.contains("\"textDocument/didOpen\"")
-            || msg.contains("\"textDocument/didChange\"")
-        {
-            let uri = extract_json_string(&msg, "uri").unwrap_or_default();
-            if let Some(text) = extract_json_string(&msg, "text") {
+        } else if method == "textDocument/didOpen" || method == "textDocument/didChange" {
+            let uri = parsed["params"]["textDocument"]["uri"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let text_opt = parsed["params"]["textDocument"]["text"]
+                .as_str()
+                .or_else(|| {
+                    parsed["params"]["contentChanges"]
+                        .as_array()
+                        .and_then(|a| a.first())
+                        .and_then(|c| c["text"].as_str())
+                })
+                .map(|s| s.to_string());
+            if let Some(text) = text_opt {
                 documents.insert(uri.clone(), text.clone());
                 publish_diagnostics(&mut stdout, &uri, &text);
             } else if let Some(text) = documents.get(&uri) {
                 publish_diagnostics(&mut stdout, &uri, text);
             }
-        } else if msg.contains("\"textDocument/hover\"") {
-            let id = extract_json_id(&msg);
-            let uri = extract_json_string(&msg, "uri").unwrap_or_default();
+        } else if method == "textDocument/hover" {
+            let uri = parsed["params"]["textDocument"]["uri"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
             let diag_count = documents
                 .get(&uri)
                 .map(|t| compute_diagnostics(t).len())
@@ -175,9 +156,11 @@ fn main() {
                     escape_json(&info)
                 ),
             );
-        } else if msg.contains("\"textDocument/definition\"") {
-            let id = extract_json_id(&msg);
-            let uri = extract_json_string(&msg, "uri").unwrap_or_default();
+        } else if method == "textDocument/definition" {
+            let uri = parsed["params"]["textDocument"]["uri"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
             send_msg(
                 &mut stdout,
                 &format!(
@@ -185,22 +168,20 @@ fn main() {
                     escape_json(&uri)
                 ),
             );
-        } else if msg.contains("\"textDocument/completion\"") {
-            let id = extract_json_id(&msg);
+        } else if method == "textDocument/completion" {
             send_msg(
                 &mut stdout,
                 &format!(
                     r#"{{"jsonrpc":"2.0","id":{id},"result":[{{"label":"print","kind":3}},{{"label":"len","kind":3}},{{"label":"type","kind":3}},{{"label":"str","kind":3}},{{"label":"int","kind":3}},{{"label":"float","kind":3}}]}}"#
                 ),
             );
-        } else if msg.contains("\"shutdown\"") {
-            let id = extract_json_id(&msg);
+        } else if method == "shutdown" {
             send_msg(
                 &mut stdout,
                 &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":null}}"#),
             );
             break;
-        } else if msg.contains("\"exit\"") {
+        } else if method == "exit" {
             break;
         }
     }

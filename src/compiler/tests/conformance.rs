@@ -346,10 +346,13 @@ fn test_differential_fn() {
     assert_compiler_matches_interpreter("fn noop() { }\nprint(noop());");
 }
 
-// Comparison differential tests are deferred: the compiler lowers comparison
-// results to i64 0/1 which `omni_print` treats as f64 bit patterns, so
-// `print(5 == 5)` would not match the interpreter's "true". Re-enable when
-// the calling convention carries type tags.
+#[test]
+fn test_differential_comparisons() {
+    assert_compiler_matches_interpreter("print(5 == 5);");
+    assert_compiler_matches_interpreter("print(5 != 6);");
+    assert_compiler_matches_interpreter("print(3 < 5);");
+    assert_compiler_matches_interpreter("print(5 > 3);");
+}
 
 // Test module system: mod declaration and use import.
 #[test]

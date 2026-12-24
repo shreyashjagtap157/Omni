@@ -114,6 +114,21 @@ fn main() {
         }
     };
     if !manifest_path.as_os_str().is_empty() {
+        if let Some(dir) = manifest_path.parent() {
+            if dir.join("omni.pkg-lock").exists() {
+                match omni_compiler::package::verify_lockfile(&manifest_path) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        eprintln!("error: omni.pkg-lock does not match omni.toml dependencies");
+                        process::exit(1);
+                    }
+                    Err(e) => {
+                        eprintln!("error: lockfile verification failed: {}", e.message);
+                        process::exit(1);
+                    }
+                }
+            }
+        }
         match omni_compiler::package::resolve_transitive(&manifest_path, &mut HashMap::new()) {
             Ok(deps) => resolved_deps = deps,
             Err(e) => {

@@ -280,9 +280,12 @@ impl Codegen {
                     let c = value_to_crane(&mut builder, &mut declared, &mut defined, cond)?;
                     let zero = builder.ins().iconst(types::I64, 0);
                     let nil_tag = builder.ins().iconst(types::I64, TAG_NIL as i64);
+                    let false_tag = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
                     let is_zero = builder.ins().icmp(IntCC::Equal, c, zero);
                     let is_nil = builder.ins().icmp(IntCC::Equal, c, nil_tag);
-                    let falsy = builder.ins().bor(is_zero, is_nil);
+                    let is_false = builder.ins().icmp(IntCC::Equal, c, false_tag);
+                    let falsy0 = builder.ins().bor(is_zero, is_nil);
+                    let falsy = builder.ins().bor(falsy0, is_false);
                     let then_blk = block_map.get(then_target).ok_or_else(|| CodegenError {
                         message: format!("unknown jump target {then_target}"),
                     })?;
@@ -436,7 +439,9 @@ fn emit_inst(
             // Integer equality on tagged bit patterns (f64 `fcmp` would return
             // false for NaN-tagged values like bool/nil since NaN != NaN).
             let cmp = builder.ins().icmp(IntCC::Equal, l, r);
-            let val = builder.ins().uextend(types::I64, cmp);
+            let t = builder.ins().iconst(types::I64, TAG_BOOL_TRUE as i64);
+            let f = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
+            let val = builder.ins().select(cmp, t, f);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
@@ -444,7 +449,9 @@ fn emit_inst(
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
             let cmp = builder.ins().icmp(IntCC::NotEqual, l, r);
-            let val = builder.ins().uextend(types::I64, cmp);
+            let t = builder.ins().iconst(types::I64, TAG_BOOL_TRUE as i64);
+            let f = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
+            let val = builder.ins().select(cmp, t, f);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
@@ -457,7 +464,9 @@ fn emit_inst(
                 b.ins().fcmp(FloatCC::LessThan, lf, rf)
             };
             let cmp = f64_lt(builder, l, r);
-            let val = builder.ins().uextend(types::I64, cmp);
+            let t = builder.ins().iconst(types::I64, TAG_BOOL_TRUE as i64);
+            let f = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
+            let val = builder.ins().select(cmp, t, f);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
@@ -470,7 +479,9 @@ fn emit_inst(
                 b.ins().fcmp(FloatCC::LessThanOrEqual, lf, rf)
             };
             let cmp = f64_le(builder, l, r);
-            let val = builder.ins().uextend(types::I64, cmp);
+            let t = builder.ins().iconst(types::I64, TAG_BOOL_TRUE as i64);
+            let f = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
+            let val = builder.ins().select(cmp, t, f);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
@@ -483,7 +494,9 @@ fn emit_inst(
                 b.ins().fcmp(FloatCC::GreaterThan, lf, rf)
             };
             let cmp = f64_gt(builder, l, r);
-            let val = builder.ins().uextend(types::I64, cmp);
+            let t = builder.ins().iconst(types::I64, TAG_BOOL_TRUE as i64);
+            let f = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
+            let val = builder.ins().select(cmp, t, f);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
@@ -496,7 +509,9 @@ fn emit_inst(
                 b.ins().fcmp(FloatCC::GreaterThanOrEqual, lf, rf)
             };
             let cmp = f64_ge(builder, l, r);
-            let val = builder.ins().uextend(types::I64, cmp);
+            let t = builder.ins().iconst(types::I64, TAG_BOOL_TRUE as i64);
+            let f = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
+            let val = builder.ins().select(cmp, t, f);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }

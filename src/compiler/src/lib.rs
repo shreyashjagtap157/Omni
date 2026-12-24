@@ -121,7 +121,88 @@ fn format_stmt(stmt: &Stmt, indent: usize) -> String {
                 inner.join("\n")
             )
         }
-        _ => format!("{pad}/* stmt */"),
+        Stmt::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            let then_s: Vec<String> = then_branch
+                .iter()
+                .map(|s| format_stmt(s, indent + 1))
+                .collect();
+            let mut out = format!(
+                "{pad}if {} {{\n{}\n{pad}}}",
+                format_expr(condition),
+                then_s.join("\n")
+            );
+            if let Some(eb) = else_branch {
+                let else_s: Vec<String> = eb.iter().map(|s| format_stmt(s, indent + 1)).collect();
+                out.push_str(&format!(" else {{\n{}\n{pad}}}", else_s.join("\n")));
+            }
+            out
+        }
+        Stmt::While { condition, body } => {
+            let inner: Vec<String> = body.iter().map(|s| format_stmt(s, indent + 1)).collect();
+            format!(
+                "{pad}while {} {{\n{}\n{pad}}}",
+                format_expr(condition),
+                inner.join("\n")
+            )
+        }
+        Stmt::For {
+            var,
+            start,
+            end,
+            body,
+        } => {
+            let inner: Vec<String> = body.iter().map(|s| format_stmt(s, indent + 1)).collect();
+            format!(
+                "{pad}for {var} in {}..{} {{\n{}\n{pad}}}",
+                format_expr(start),
+                format_expr(end),
+                inner.join("\n")
+            )
+        }
+        Stmt::Block(stmts) => {
+            let inner: Vec<String> = stmts.iter().map(|s| format_stmt(s, indent + 1)).collect();
+            format!("{pad}{{\n{}\n{pad}}}", inner.join("\n"))
+        }
+        Stmt::Mod { name, items } => {
+            let inner: Vec<String> = items.iter().map(|s| format_stmt(s, indent + 1)).collect();
+            format!("{pad}mod {name} {{\n{}\n{pad}}}", inner.join("\n"))
+        }
+        Stmt::Use { path, alias } => match alias {
+            Some(a) => format!("{pad}use {} as {a};", path.join("::")),
+            None => format!("{pad}use {};", path.join("::")),
+        },
+        Stmt::Struct { name, fields } => {
+            let fs: Vec<String> = fields
+                .iter()
+                .map(|(f, t)| format!("{pad}    {f}: {t:?},"))
+                .collect();
+            format!("{pad}struct {name} {{\n{}\n{pad}}}", fs.join("\n"))
+        }
+        Stmt::Enum { name, variants } => {
+            let vs: Vec<String> = variants
+                .iter()
+                .map(|(v, p)| match p {
+                    Some(t) => format!("{pad}    {v}({t:?}),"),
+                    None => format!("{pad}    {v},"),
+                })
+                .collect();
+            format!("{pad}enum {name} {{\n{}\n{pad}}}", vs.join("\n"))
+        }
+        Stmt::Trait { name, methods } => {
+            let ms: Vec<String> = methods
+                .iter()
+                .map(|m| format!("{pad}    fn {m}();"))
+                .collect();
+            format!("{pad}trait {name} {{\n{}\n{pad}}}", ms.join("\n"))
+        }
+        Stmt::Impl { target, methods } => {
+            let ms: Vec<String> = methods.iter().map(|s| format_stmt(s, indent + 1)).collect();
+            format!("{pad}impl {target} {{\n{}\n{pad}}}", ms.join("\n"))
+        }
     }
 }
 
@@ -196,7 +277,8 @@ pub fn lint_source(source: &str) -> Vec<String> {
                 }
             }
             for name in declared {
-                if source.matches(&name).count() <= 1 {
+                let used = stmts.iter().any(|s| stmt_uses_var(s, &name));
+                if !used {
                     warnings.push(format!("lint: unused variable `{name}`"));
                 }
             }
@@ -204,6 +286,81 @@ pub fn lint_source(source: &str) -> Vec<String> {
         Err(e) => warnings.push(format!("parse: {e}")),
     }
     warnings
+}
+
+fn stmt_uses_var(stmt: &Stmt, target: &str) -> bool {
+    match stmt {
+        Stmt::Let { initializer, .. } => initializer
+            .as_ref()
+            .is_some_and(|e| expr_uses_var(e, target)),
+        Stmt::Expr(e) => expr_uses_var(e, target),
+        Stmt::Return(Some(e)) => expr_uses_var(e, target),
+        Stmt::Return(None) | Stmt::Break | Stmt::Continue | Stmt::Use { .. } => false,
+        Stmt::Block(ss) | Stmt::Mod { items: ss, .. } => ss.iter().any(|s| stmt_uses_var(s, target)),
+        Stmt::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            expr_uses_var(condition, target)
+                || then_branch.iter().any(|s| stmt_uses_var(s, target))
+                || else_branch
+                    .as_ref()
+                    .is_some_and(|eb| eb.iter().any(|s| stmt_uses_var(s, target)))
+        }
+        Stmt::While { condition, body } => {
+            expr_uses_var(condition, target) || body.iter().any(|s| stmt_uses_var(s, target))
+        }
+        Stmt::For {
+            start, end, body, ..
+        } => {
+            expr_uses_var(start, target)
+                || expr_uses_var(end, target)
+                || body.iter().any(|s| stmt_uses_var(s, target))
+        }
+        Stmt::Fn { body, .. } | Stmt::Impl { methods: body, .. } => {
+            body.iter().any(|s| stmt_uses_var(s, target))
+        }
+        Stmt::Struct { .. } | Stmt::Enum { .. } | Stmt::Trait { .. } => false,
+    }
+}
+
+fn expr_uses_var(expr: &Expr, target: &str) -> bool {
+    match expr {
+        Expr::Variable(v) => v == target,
+        Expr::Unary { expr, .. } => expr_uses_var(expr, target),
+        Expr::Binary { left, right, .. } => {
+            expr_uses_var(left, target) || expr_uses_var(right, target)
+        }
+        Expr::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            expr_uses_var(condition, target)
+                || expr_uses_var(then_branch, target)
+                || else_branch
+                    .as_ref()
+                    .is_some_and(|e| expr_uses_var(e, target))
+        }
+        Expr::Loop { body } => expr_uses_var(body, target),
+        Expr::Block(ss) => ss.iter().any(|s| stmt_uses_var(s, target)),
+        Expr::Call { callee, arguments } => {
+            expr_uses_var(callee, target) || arguments.iter().any(|a| expr_uses_var(a, target))
+        }
+        Expr::Array(elems) => elems.iter().any(|e| expr_uses_var(e, target)),
+        Expr::Index { target: t, index } => {
+            expr_uses_var(t, target) || expr_uses_var(index, target)
+        }
+        Expr::FieldAccess { target: t, .. } => expr_uses_var(t, target),
+        Expr::Match { scrutinee, arms } => {
+            expr_uses_var(scrutinee, target)
+                || arms
+                    .iter()
+                    .any(|(p, b)| expr_uses_var(p, target) || expr_uses_var(b, target))
+        }
+        Expr::Number(_) | Expr::Boolean(_) | Expr::String(_) | Expr::Char(_) | Expr::Nil => false,
+    }
 }
 pub fn compile(source: &str, target: Option<Triple>, export_main: bool) -> CompilerResult<Vec<u8>> {
     compile_with_options(source, target, export_main, false)

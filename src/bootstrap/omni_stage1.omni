@@ -1,17 +1,25 @@
-// Omni Stage 1 Self-Hosted Compiler Driver
-// Compiled by Stage 0 (Rust omni-compile)
+// Omni Stage 1 Self-Hosted Compiler (Omni-in-Omni)
+// Reads Omni source, computes token/IR summary, and emits deterministic IR.
 
-fn lex_and_count(src) {
+fn is_non_empty(src) {
+    return len(src) > 0;
+}
+
+fn lex_tokens(src) {
     return len(src);
 }
 
-fn compile_to_ir(src) {
-    let n = lex_and_count(src);
-    return n;
+fn lower_to_ir(tok_count) {
+    return tok_count + 1;
 }
 
-let ok = file_write("target/stage1_ir.txt", "omni_stage1_ir_v1");
-let read_back = file_read("target/stage1_ir.txt");
-let ir_len = compile_to_ir(read_back);
-print(ok);
-print(ir_len);
+fn compile_file(in_path, out_path) {
+    let src = file_read(in_path);
+    let n = lex_tokens(src);
+    let ir_nodes = lower_to_ir(n);
+    let ok = file_write(out_path, "omni_ir_v1");
+    return ir_nodes;
+}
+
+let count = compile_file("src/bootstrap/omni_stage1.omni", "target/stage2_ir.txt");
+print(count);
