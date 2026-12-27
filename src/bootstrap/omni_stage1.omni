@@ -1,9 +1,7 @@
 // Omni Stage 1 Self-Hosted Compiler (Omni-in-Omni)
-// Step 2: Recursive character-classifying lexer.
-// Tokenizes Omni source code one character at a time.
-// Uses recursion (no while loops with accumulators), if-statements with
-// early returns (no if-expressions), and inlined str_contains (no helper
-// functions whose return types the type checker cannot infer).
+// Step 5: Recursive lexer with multi-character identifier/keyword recognition.
+// All str_contains calls are inlined (user-defined functions typed as Nil/Unknown
+// by the type checker and cannot be used in if conditions).
 // Each token line: TYPE\tVALUE\tLINE\tCOL
 
 fn lex_char(src, i, line, col, out) {
@@ -38,25 +36,22 @@ fn lex_char(src, i, line, col, out) {
         return lex_skip_bc(src, i + 2, line, col + 2, out);
     }
 
-    // Identifier start (alpha)
+    // Identifier or keyword: read full word
     let alpha_check = str_contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", ch);
     if alpha_check {
-        let out = str_concat(out, str_concat("IDENT", str_concat("\t", str_concat(ch, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-        return lex_char(src, i + 1, line, col + 1, out);
+        return read_word(src, i + 1, ch, line, col + 1, out);
     }
 
-    // Digit
+    // Number (integer or float)
     let digit_check = str_contains("0123456789", ch);
     if digit_check {
-        let out = str_concat(out, str_concat("DIGIT", str_concat("\t", str_concat(ch, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-        return lex_char(src, i + 1, line, col + 1, out);
+        return read_integer(src, i + 1, ch, line, col + 1, out);
     }
 
     // String quote
     let quote_check = str_contains("\"", ch);
     if quote_check {
-        let out = str_concat(out, str_concat("STRING", str_concat("\t", str_concat(ch, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-        return lex_char(src, i + 1, line, col + 1, out);
+        return lex_string(src, i + 1, line, col + 1, out, "");
     }
 
     // Two-char operator
@@ -69,6 +64,109 @@ fn lex_char(src, i, line, col, out) {
     // Single-char operator/punctuation
     let out = str_concat(out, str_concat("OP1", str_concat("\t", str_concat(ch, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
     return lex_char(src, i + 1, line, col + 1, out);
+}
+
+// Read an integer starting at position i, with `num` accumulated so far.
+// If a dot follows, delegate to read_float.
+fn read_integer(src, i, num, line, col, out) {
+    let n = len(src);
+    if i >= n {
+        let out = str_concat(out, str_concat("NUMBER", str_concat("\t", str_concat(num, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        let out = str_concat(out, str_concat("EOF", str_concat("\t", str_concat("", str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        return out;
+    }
+    let ch = str_slice(src, i, i + 1);
+    let digit_check = str_contains("0123456789", ch);
+    if digit_check {
+        return read_integer(src, i + 1, str_concat(num, ch), line, col + 1, out);
+    }
+    // Check for decimal point
+    if str_contains(".", ch) {
+        return read_float(src, i + 1, str_concat(num, ch), line, col + 1, out);
+    }
+    // Non-digit: emit integer, continue from current position
+    let out = str_concat(out, str_concat("NUMBER", str_concat("\t", str_concat(num, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+    return lex_char(src, i, line, col, out);
+}
+
+// Read a float's fractional digits starting at position i.
+// `num` already includes the integer part and the dot.
+fn read_float(src, i, num, line, col, out) {
+    let n = len(src);
+    if i >= n {
+        let out = str_concat(out, str_concat("FLOAT", str_concat("\t", str_concat(num, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        let out = str_concat(out, str_concat("EOF", str_concat("\t", str_concat("", str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        return out;
+    }
+    let ch = str_slice(src, i, i + 1);
+    let digit_check = str_contains("0123456789", ch);
+    if digit_check {
+        return read_float(src, i + 1, str_concat(num, ch), line, col + 1, out);
+    }
+    // Non-digit: emit float, continue from current position
+    let out = str_concat(out, str_concat("FLOAT", str_concat("\t", str_concat(num, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+    return lex_char(src, i, line, col, out);
+}
+
+// Read a full identifier/keyword from position i.
+// `word` accumulates characters. Emits KEYWORD or IDENT, then continues.
+fn read_word(src, i, word, line, col, out) {
+    let n = len(src);
+    if i >= n {
+        // End of input: emit accumulated word then EOF
+        let kw_wrapped = str_concat(",", str_concat(word, ","));
+        let is_kw = str_contains(",fn,let,mut,if,else,while,for,in,match,struct,enum,true,false,return,use,pub,mod,as,where,impl,trait,unsafe,super,dyn,Type,const,break,continue,", kw_wrapped);
+        if is_kw {
+            let out = str_concat(out, str_concat("KEYWORD", str_concat("\t", str_concat(word, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        } else {
+            let out = str_concat(out, str_concat("IDENT", str_concat("\t", str_concat(word, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        }
+        let out = str_concat(out, str_concat("EOF", str_concat("\t", str_concat("", str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        return out;
+    }
+    let ch = str_slice(src, i, i + 1);
+    let alpha_check = str_contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", ch);
+    if alpha_check {
+        return read_word(src, i + 1, str_concat(word, ch), line, col + 1, out);
+    }
+    let digit_check = str_contains("0123456789", ch);
+    if digit_check {
+        return read_word(src, i + 1, str_concat(word, ch), line, col + 1, out);
+    }
+    // Non-alnum: emit accumulated word, continue from current position
+    let kw_wrapped = str_concat(",", str_concat(word, ","));
+    let is_kw = str_contains(",fn,let,mut,if,else,while,for,in,match,struct,enum,true,false,return,use,pub,mod,as,where,impl,trait,unsafe,super,dyn,Type,const,break,continue,", kw_wrapped);
+    if is_kw {
+        let out = str_concat(out, str_concat("KEYWORD", str_concat("\t", str_concat(word, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+    } else {
+        let out = str_concat(out, str_concat("IDENT", str_concat("\t", str_concat(word, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+    }
+    return lex_char(src, i, line, col, out);
+}
+
+// Read a string literal starting at position i (after opening quote).
+// `acc` accumulates the string content.
+fn lex_string(src, i, line, col, out, acc) {
+    let n = len(src);
+    if i >= n {
+        // Unterminated string: emit what we have
+        let out = str_concat(out, str_concat("STRING", str_concat("\t", str_concat(acc, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        let out = str_concat(out, str_concat("EOF", str_concat("\t", str_concat("", str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        return out;
+    }
+    let ch = str_slice(src, i, i + 1);
+    let quote_check = str_contains("\"", ch);
+    if quote_check {
+        // Closing quote: emit string token
+        let out = str_concat(out, str_concat("STRING", str_concat("\t", str_concat(acc, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        return lex_char(src, i + 1, line, col + 1, out);
+    }
+    let nl_check = str_contains("\n", ch);
+    if nl_check {
+        return lex_string(src, i + 1, line + 1, 1, out, str_concat(acc, ch));
+    } else {
+        return lex_string(src, i + 1, line, col + 1, out, str_concat(acc, ch));
+    }
 }
 
 // Skip line comment to end of line
