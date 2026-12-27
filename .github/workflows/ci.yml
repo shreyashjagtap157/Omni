@@ -70,3 +70,27 @@ jobs:
 
       - name: Run validation suite
         run: ./scripts/run_validation.ps1
+
+  fuzz-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust nightly
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+
+      - name: Fuzz lexer
+        run: cargo fuzz run fuzz_lexer -- -max_total_time=20 -rss_limit_mb=2048
+        working-directory: src/compiler/fuzz
+
+      - name: Fuzz parser
+        run: cargo fuzz run fuzz_parser -- -max_total_time=20 -rss_limit_mb=2048
+        working-directory: src/compiler/fuzz
+
+      - name: Fuzz compiler pipeline
+        run: cargo fuzz run fuzz_compiler -- -max_total_time=20 -rss_limit_mb=2048
+        working-directory: src/compiler/fuzz

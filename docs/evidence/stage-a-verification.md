@@ -28,7 +28,16 @@ cargo test --manifest-path src/compiler/Cargo.toml --test conformance --test e2e
 - **Defect Check (`01_10_recursion`):** `target\debug\omni-compile.exe tests/validation/01_core/01_10_recursion.omni target/rec_check.o --run` — **FAIL** (outputs `0.0` instead of `3628800.0`).
 - **Scope & Limitations:** Covers 7 differential test groups on the primary host only; `01_10_recursion` fails on `0099880`, cross-block `while`/`for` is open, and a formal numeric conformance target for the Stage A subset is not yet defined.
 
-## Not Run / Open Defects
+## Revision 2026-12-27 (Current Tree)
 
-- **`cargo-fuzz` (`src/compiler/fuzz/fuzz_targets/fuzz_compiler.rs`):** **Not run** (requires `libfuzzer-sys` / Linux; host is Windows MSVC).
-- **Open Codegen Defects:** Cross-block `while`/`for` loop variables and recursive `if`-return in `codegen.rs` (`01_10_recursion` in `tests/validation/01_core/`).
+- **Full Suite Command:** `cargo test --jobs 2 -- --test-threads=1`
+- **Result:** 28 unit + 36 conformance + 19 e2e + 950 exhaustive + 4 stage_a_exhaustive + 1 stage_a_usefulness + 4 stage_b_exhaustive + 2 stage_b_fuzz passed, 0 failed.
+- **Formatting / Lints:** `cargo fmt --check` clean; `cargo clippy --all-targets -- -D warnings` clean.
+- **Validation Suite:** `PASS=8 FAIL=0 TIMEOUT=0 SKIP=0` (includes `01_08_branching` and `01_10_recursion`).
+- **Cross-block loop variables:** fixed via transitive codegen liveness (DEC-2026-12-27-006); `test_differential_nested_while` passes.
+- **Fuzz Targets:** separate `fuzz_lexer`, `fuzz_parser`, and `fuzz_compiler` targets added; verified compile via `cargo check --manifest-path src/compiler/fuzz/Cargo.toml --bins`.
+
+## Not Run / Open Gaps
+
+- **Local `cargo-fuzz` on Windows MSVC:** not installed/run locally; Linux CI `fuzz-smoke` job runs each target for 20s (result pending remote CI run).
+- **Owner-reserved decisions awaiting selection:** target assurance standard (`DEC-2026-12-27-008`) and trust-root option (`DEC-2026-12-27-007`).
