@@ -430,6 +430,21 @@ mod tests {
             found_cu = true;
         }
         assert!(found_cu, "expected at least one DWARF compile unit");
+
+        // Manually verify the .debug_line section is parseable by gimli,
+        // starting at offset 0 (where DW_AT_stmt_list would point).
+        let program = dwarf
+            .debug_line
+            .program(gimli::DebugLineOffset(0), 8, None, None)
+            .expect(".debug_line must parse from offset 0");
+        let mut rows = program.rows();
+        let mut found_row = false;
+        while let Ok(Some((_, row))) = rows.next_row() {
+            if !row.end_sequence() {
+                found_row = true;
+            }
+        }
+        assert!(found_row, "expected at least one .debug_line row");
     }
 
     #[test]
