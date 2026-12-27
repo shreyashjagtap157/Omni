@@ -1,38 +1,119 @@
 // Omni Stage 1 Self-Hosted Compiler (Omni-in-Omni)
-// Lexes Omni source code, counts tokens, and emits deterministic IR.
+// Step 2: Recursive character-classifying lexer.
+// Tokenizes Omni source code one character at a time.
+// Uses recursion (no while loops with accumulators), if-statements with
+// early returns (no if-expressions), and inlined str_contains (no helper
+// functions whose return types the type checker cannot infer).
+// Each token line: TYPE\tVALUE\tLINE\tCOL
 
-fn count_tokens(src) {
+fn lex_char(src, i, line, col, out) {
     let n = len(src);
-    let i = 0;
-    let tokens = 0;
-    let in_word = false;
-    while i < n {
-        let ch = str_slice(src, i, i + 1);
-        if str_contains(" \n\r\t", ch) {
-            let in_word = false;
-        } else {
-            if !in_word {
-                let tokens = tokens + 1;
-                let in_word = true;
-            }
-        }
-        let i = i + 1;
+    if i >= n {
+        let out = str_concat(out, str_concat("EOF", str_concat("\t", str_concat("", str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        return out;
     }
-    return tokens;
+    let ch = str_slice(src, i, i + 1);
+
+    // Whitespace
+    let ws_check = str_contains(" \t\r\n", ch);
+    if ws_check {
+        let nl_check = str_contains("\n", ch);
+        if nl_check {
+            return lex_char(src, i + 1, line + 1, 1, out);
+        } else {
+            return lex_char(src, i + 1, line, col + 1, out);
+        }
+    }
+
+    // Line comment: skip to end of line
+    let two = str_slice(src, i, i + 2);
+    let lc_check = str_contains("//", two);
+    if lc_check {
+        return lex_skip_lc(src, i + 1, line, col + 1, out);
+    }
+
+    // Block comment
+    let bc_check = str_contains("/*", two);
+    if bc_check {
+        return lex_skip_bc(src, i + 2, line, col + 2, out);
+    }
+
+    // Identifier start (alpha)
+    let alpha_check = str_contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", ch);
+    if alpha_check {
+        let out = str_concat(out, str_concat("IDENT", str_concat("\t", str_concat(ch, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        return lex_char(src, i + 1, line, col + 1, out);
+    }
+
+    // Digit
+    let digit_check = str_contains("0123456789", ch);
+    if digit_check {
+        let out = str_concat(out, str_concat("DIGIT", str_concat("\t", str_concat(ch, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        return lex_char(src, i + 1, line, col + 1, out);
+    }
+
+    // String quote
+    let quote_check = str_contains("\"", ch);
+    if quote_check {
+        let out = str_concat(out, str_concat("STRING", str_concat("\t", str_concat(ch, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        return lex_char(src, i + 1, line, col + 1, out);
+    }
+
+    // Two-char operator
+    let op_check = str_contains(",==,!=,<=,>=,->,=>,+=,-=,*=,/=,", str_concat(",", str_concat(two, ",")));
+    if op_check {
+        let out = str_concat(out, str_concat("OP2", str_concat("\t", str_concat(two, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+        return lex_char(src, i + 2, line, col + 2, out);
+    }
+
+    // Single-char operator/punctuation
+    let out = str_concat(out, str_concat("OP1", str_concat("\t", str_concat(ch, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+    return lex_char(src, i + 1, line, col + 1, out);
 }
 
-fn emit_ir(tok_count) {
-    let header = "omni_ir_v1\n";
-    let body = str_concat(header, str_concat("tokens=", str(tok_count)));
-    return str_concat(body, "\n");
+// Skip line comment to end of line
+fn lex_skip_lc(src, i, line, col, out) {
+    let n = len(src);
+    if i >= n {
+        return lex_char(src, i, line, col, out);
+    }
+    let ch = str_slice(src, i, i + 1);
+    let nl_check = str_contains("\n", ch);
+    if nl_check {
+        return lex_char(src, i, line + 1, 1, out);
+    } else {
+        return lex_skip_lc(src, i + 1, line, col + 1, out);
+    }
 }
+
+// Skip block comment
+fn lex_skip_bc(src, i, line, col, out) {
+    let n = len(src);
+    if i >= n - 1 {
+        return lex_char(src, i, line, col, out);
+    }
+    let two = str_slice(src, i, i + 2);
+    let end_check = str_contains("*/", two);
+    if end_check {
+        return lex_char(src, i + 2, line, col + 2, out);
+    }
+    let ch = str_slice(src, i, i + 1);
+    let nl_check = str_contains("\n", ch);
+    if nl_check {
+        return lex_skip_bc(src, i + 1, line + 1, 1, out);
+    } else {
+        return lex_skip_bc(src, i + 1, line, col + 1, out);
+    }
+}
+
+// ---- Entry point ----
 
 fn compile_file(in_path, out_path) {
     let src = file_read(in_path);
-    let toks = count_tokens(src);
-    let ir = emit_ir(toks);
+    let tokens = lex_char(src, 0, 1, 1, "");
+    let ir = str_concat("omni_ir_v1\n", str_concat(tokens, "\n"));
     let ok = file_write(out_path, ir);
-    return toks;
+    return len(tokens);
 }
 
 let count = compile_file("src/bootstrap/ddc_probe.omni", "target/stage2_ir.txt");

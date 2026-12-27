@@ -1567,13 +1567,19 @@ impl TypeChecker {
                             }
                             return Type::F64;
                         }
-                        "type" | "str_trim" | "str_slice" | "env_get" | "dir_list" => {
+                        "type" | "str_trim" | "str_slice" | "str_concat" | "file_read" | "env_get" | "dir_list" => {
                             for arg in arguments {
                                 self.check_expr(arg);
                             }
                             return Type::String;
                         }
                         "str_contains" => {
+                            for arg in arguments {
+                                self.check_expr(arg);
+                            }
+                            return Type::Bool;
+                        }
+                        "file_write" => {
                             for arg in arguments {
                                 self.check_expr(arg);
                             }
