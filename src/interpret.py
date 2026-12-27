@@ -16,6 +16,8 @@ from enum import Enum, auto
 from typing import Any, Dict, List, Optional, Union, Callable, Tuple
 import sys
 
+from resource_limits import enforce_resource_limits, check_memory_budget
+
 
 # =============================================================================
 # Lexical Analysis
@@ -793,6 +795,8 @@ class Interpreter:
     def interpret_program(self, program: Program) -> Value:
         """Interpret a full program: evaluate items in order."""
         last: Value = NilValue()
+        enforce_resource_limits()
+        check_memory_budget()
         for item in program.items:
             if item.stmt is not None:
                 last = self._eval_stmt(item.stmt)
@@ -1147,6 +1151,8 @@ def run(source: str) -> Any:
 
 
 def main():
+    enforce_resource_limits()
+    check_memory_budget()
     if len(sys.argv) < 2:
         print("Usage: python interpret.py <source-file>", file=sys.stderr)
         sys.exit(1)
@@ -1171,3 +1177,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
