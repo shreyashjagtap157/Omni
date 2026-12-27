@@ -1775,6 +1775,56 @@ mod tests {
         assert_eq!(formatted, src);
     }
 
+    /// Idempotency: formatting an already-formatted source is a no-op.
+    fn assert_idempotent(src: &str) {
+        let once = format_source(src);
+        let twice = format_source(&once);
+        assert_eq!(
+            once, twice,
+            "format not idempotent for:\n{src}\n-- once --\n{once}\n-- twice --\n{twice}"
+        );
+    }
+
+    #[test]
+    fn test_format_idempotent_let() {
+        assert_idempotent("let x = 1;\nlet y;\nlet z = x + y;\n");
+    }
+
+    #[test]
+    fn test_format_idempotent_fn() {
+        assert_idempotent(
+            "fn add(a, b) {\n    let s = a + b;\n    return s;\n}\nfn main() {\n    return add(1, 2);\n}\n",
+        );
+    }
+
+    #[test]
+    fn test_format_idempotent_if_else() {
+        assert_idempotent("if x == 1 {\n    return 10;\n} else {\n    return 20;\n}\n");
+        assert_idempotent(
+            "if a < b {\n    let m = a;\n} else if b < a {\n    let m = b;\n} else {\n    let m = a;\n}\n",
+        );
+    }
+
+    #[test]
+    fn test_format_idempotent_while_for() {
+        assert_idempotent("let i = 0;\nwhile i < 3 {\n    let i = i + 1;\n}\n");
+        assert_idempotent("for x in 0..10 {\n    print(x);\n}\n");
+    }
+
+    #[test]
+    fn test_format_idempotent_struct_enum_trait() {
+        assert_idempotent("struct Point {\n    x: i64,\n    y: i64,\n}\n");
+        assert_idempotent("enum Color {\n    Red,\n    Green,\n    Blue(i64),\n}\n");
+        assert_idempotent("trait Drawable {\n    fn draw();\n}\n");
+    }
+
+    #[test]
+    fn test_format_idempotent_mixed() {
+        assert_idempotent(
+            "let x = 42;\nif x > 0 {\n    print(x);\n    let y = x * 2;\n} else {\n    print(0);\n}\nwhile x > 0 {\n    let x = x - 1;\n}\n",
+        );
+    }
+
     #[test]
     fn test_type_checker_checks_return_expr() {
         let result = compile("fn bad() { return \"hello\" + 42; }", None, true);
