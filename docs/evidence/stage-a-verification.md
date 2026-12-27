@@ -37,7 +37,17 @@ cargo test --manifest-path src/compiler/Cargo.toml --test conformance --test e2e
 - **Cross-block loop variables:** fixed via transitive codegen liveness (DEC-2026-12-27-006); `test_differential_nested_while` passes.
 - **Fuzz Targets:** separate `fuzz_lexer`, `fuzz_parser`, and `fuzz_compiler` targets added; verified compile via `cargo check --manifest-path src/compiler/fuzz/Cargo.toml --bins`.
 
+## Remote CI Verification (2026-12-27)
+
+- **Commit:** `dd1db62f4fdc38e553ce5087634ff13fd57a81330077723490a30ac44f7c5749` (`chore/repo-reorganization`)
+- **GitHub Actions Run:** `52126362738` — **success** (`build-test` windows-latest 2m5s; `fuzz-smoke` ubuntu-latest 3m31s).
+- **CI fix:** repository uses sha256 object format; checkout steps now set `GIT_DEFAULT_HASH: sha256` so `actions/checkout` does not create a sha1 repo and fail with `mismatched algorithms`.
+- **Fuzz-smoke results (20s each, no crashes):**
+  - `fuzz_lexer`: `Done 925751 runs in 21 second(s)`
+  - `fuzz_parser`: `Done 641669 runs in 21 second(s)`
+  - `fuzz_compiler`: `Done 614884 runs in 21 second(s)`
+
 ## Not Run / Open Gaps
 
-- **Local `cargo-fuzz` on Windows MSVC:** not installed/run locally; Linux CI `fuzz-smoke` job runs each target for 20s (result pending remote CI run).
+- **Local `cargo-fuzz` on Windows MSVC:** not installed/run locally; verified in remote Linux CI `fuzz-smoke` above.
 - **Owner-reserved decisions awaiting selection:** target assurance standard (`DEC-2026-12-27-008`) and trust-root option (`DEC-2026-12-27-007`).
