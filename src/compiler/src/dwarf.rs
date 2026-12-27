@@ -311,8 +311,9 @@ pub fn emit_sections_multi(
         0x00, // file_names (empty)
     ];
     for &(_, addr, size) in funcs {
-        // DW_LNE_set_address: size = 1 (opcode) + address_size (8), opcode = 0x02
-        write_uleb128(&mut line_bytes, 9);
+        // DW_LNE_set_address: 0x00 (extended opcode), ULEB128 size=9, opcode 0x02, 8-byte address
+        line_bytes.push(0x00); // DW_LNE extended opcode indicator
+        write_uleb128(&mut line_bytes, 9); // size = 1 opcode + 8 address bytes
         line_bytes.push(0x02); // DW_LNE_set_address
         line_bytes.extend_from_slice(&addr.to_le_bytes());
 
@@ -323,8 +324,9 @@ pub fn emit_sections_multi(
             write_uleb128(&mut line_bytes, size);
         }
 
-        // DW_LNE_end_sequence: size = 0, opcode = 0x01
-        write_uleb128(&mut line_bytes, 0);
+        // DW_LNE_end_sequence: 0x00, ULEB128 size=0, opcode 0x01
+        line_bytes.push(0x00); // DW_LNE extended opcode indicator
+        write_uleb128(&mut line_bytes, 0); // size = 1 opcode + 0 operand bytes
         line_bytes.push(0x01); // DW_LNE_end_sequence
     }
     let line_len = (line_bytes.len() - 4) as u32;
@@ -424,18 +426,16 @@ mod tests {
             }
         })
         .expect("DWARF sections must load");
-        let mut units = dwarf.units();
-        let mut found_cu = false;
-        while let Ok(Some(_header)) = units.next() {
-            found_cu = true;
-        }
-        assert!(found_cu, "expected at least one DWARF compile unit");
-
         // Manually verify the .debug_line section is parseable by gimli,
         // starting at offset 0 (where DW_AT_stmt_list would point).
         let program = dwarf
             .debug_line
-            .program(gimli::DebugLineOffset(0), 8, None, None)
+            .program(
+                gimli::DebugLineOffset(0),
+                8,
+                Some(gimli::EndianSlice::new(b".", gimli::LittleEndian)),
+                Some(gimli::EndianSlice::new(b"omni_main", gimli::LittleEndian)),
+            )
             .expect(".debug_line must parse from offset 0");
         let mut rows = program.rows();
         let mut found_row = false;

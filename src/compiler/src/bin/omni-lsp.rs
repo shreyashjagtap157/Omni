@@ -4,7 +4,7 @@
 //! `textDocument/didChange`, `shutdown`, and `exit`, publishing real
 //! `Lexer` + `Parser` + `TypeChecker` diagnostics.
 
-use omni_compiler::{parser::Parser, Lexer, Stmt, TypeChecker};
+use omni_compiler::{format_source, parser::Parser, Lexer, Stmt, TypeChecker};
 use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Write};
 
@@ -175,7 +175,7 @@ fn main() {
             send_msg(
                 &mut stdout,
                 &format!(
-                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"capabilities":{{"textDocumentSync":1,"hoverProvider":true,"definitionProvider":true,"completionProvider":{{"triggerCharacters":[".",":"]}}}}}}}}"#
+                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"capabilities":{{"textDocumentSync":1,"hoverProvider":true,"definitionProvider":true,"completionProvider":{{"triggerCharacters":[".",":"]}},"formattingProvider":true}}}}}}"#
                 ),
             );
         } else if method == "textDocument/didOpen" || method == "textDocument/didChange" {
@@ -277,6 +277,25 @@ fn main() {
                     items.join(",")
                 ),
             );
+        } else if method == "textDocument/formatting" {
+            let uri = parsed["params"]["textDocument"]["uri"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let text = documents.get(&uri).cloned().unwrap_or_default();
+            let formatted = format_source(&text);
+            let start_line = text.lines().count().saturating_sub(1);
+            let start_col = text.lines().last().map(|l| l.len()).unwrap_or(0);
+            let end_line = formatted.lines().count().saturating_sub(1);
+            let end_col = formatted.lines().last().map(|l| l.len()).unwrap_or(0);
+            let edit = format!(
+                r#"{{"range":{{"start":{{"line":{start_line},"character":{start_col}}},"end":{{"line":{end_line},"character":{end_col}}}}},"newText":"{}"}}"#,
+                escape_json(&formatted)
+            );
+            send_msg(
+                &mut stdout,
+                &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":[{edit}]}}"#,),
+            );
         } else if method == "shutdown" {
             send_msg(
                 &mut stdout,
@@ -310,5 +329,22 @@ mod tests {
         assert_eq!(find_symbol_line(src, "add"), Some((0, 3)));
         assert_eq!(find_symbol_line(src, "res"), Some((1, 4)));
         assert_eq!(find_symbol_line(src, "missing"), None);
+    }
+
+    #[test]
+    fn test_lsp_formatting_produces_valid_text_edit() {
+        let src = "let  x  =  1  +  2;\n";
+        let formatted = format_source(src);
+        // Formatting should normalize whitespace around operators
+        assert!(formatted.contains("let x = 1 + 2;"));
+        // Formatted output should be parseable (round-trip stable)
+        let again = format_source(&formatted);
+        assert_eq!(formatted, again);
+
+        // Empty document formats to empty
+        assert_eq!(format_source(""), "");
+
+        // Whitespace-only document formats to empty
+        assert_eq!(format_source("   \n  \n"), "\n\n");
     }
 }

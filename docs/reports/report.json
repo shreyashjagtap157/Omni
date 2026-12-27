@@ -5,7 +5,7 @@
     "status": "PASS",
     "reason": "",
     "exit_code": 0,
-    "wall_ms": 557,
+    "wall_ms": 626,
     "peak_rss_kb": 0.0,
     "stdout": "Hello, World!",
     "stderr": ""
@@ -16,7 +16,7 @@
     "status": "PASS",
     "reason": "",
     "exit_code": 0,
-    "wall_ms": 527,
+    "wall_ms": 552,
     "peak_rss_kb": 0.0,
     "stdout": "14.0\n7.0\n2.0\n20.0",
     "stderr": ""
@@ -27,7 +27,7 @@
     "status": "PASS",
     "reason": "",
     "exit_code": 0,
-    "wall_ms": 524,
+    "wall_ms": 522,
     "peak_rss_kb": 0.0,
     "stdout": "9007199254740992.0",
     "stderr": ""
@@ -38,7 +38,7 @@
     "status": "PASS",
     "reason": "",
     "exit_code": 0,
-    "wall_ms": 521,
+    "wall_ms": 530,
     "peak_rss_kb": 0.0,
     "stdout": "inf",
     "stderr": ""
@@ -49,7 +49,7 @@
     "status": "PASS",
     "reason": "",
     "exit_code": 0,
-    "wall_ms": 525,
+    "wall_ms": 515,
     "peak_rss_kb": 0.0,
     "stdout": "true\ntrue\ntrue\nfalse\ntrue",
     "stderr": ""
@@ -60,7 +60,7 @@
     "status": "PASS",
     "reason": "",
     "exit_code": 0,
-    "wall_ms": 542,
+    "wall_ms": 527,
     "peak_rss_kb": 0.0,
     "stdout": "20.0\n10.0",
     "stderr": ""
@@ -71,7 +71,7 @@
     "status": "PASS",
     "reason": "",
     "exit_code": 0,
-    "wall_ms": 508,
+    "wall_ms": 510,
     "peak_rss_kb": 0.0,
     "stdout": "20.0",
     "stderr": ""
@@ -82,7 +82,7 @@
     "status": "PASS",
     "reason": "",
     "exit_code": 0,
-    "wall_ms": 503,
+    "wall_ms": 525,
     "peak_rss_kb": 0.0,
     "stdout": "3628800.0",
     "stderr": ""
