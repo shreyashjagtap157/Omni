@@ -23,6 +23,10 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        env:
+          # This repository uses sha256 object format; actions/checkout's
+          # default git init creates a sha1 repo and fetch fails.
+          GIT_DEFAULT_HASH: sha256
         with:
           fetch-depth: 0
 
@@ -78,6 +82,10 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        env:
+          # This repository uses sha256 object format; actions/checkout's
+          # default git init creates a sha1 repo and fetch fails.
+          GIT_DEFAULT_HASH: sha256
         with:
           fetch-depth: 0
 
