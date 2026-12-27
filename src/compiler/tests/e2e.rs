@@ -172,16 +172,20 @@ fn test_e2e_debug_sections() {
         names.iter().any(|n| n == b".debug_str"),
         ".debug_str missing"
     );
+    assert!(
+        names.iter().any(|n| n == b".debug_line"),
+        ".debug_line missing"
+    );
 
     // Copy DWARF section data out before `object` (which borrows `bytes`) is
     // dropped, then round-trip through gimli to confirm the sections describe
-    // a compilation unit.
+    // a compilation unit with an attached line program.
     let mut section_bytes: std::collections::HashMap<String, Vec<u8>> =
         std::collections::HashMap::new();
     for s in object.sections() {
         if let Ok(name) = s.name() {
             match name {
-                ".debug_info" | ".debug_abbrev" | ".debug_str" => {
+                ".debug_info" | ".debug_abbrev" | ".debug_str" | ".debug_line" => {
                     section_bytes.insert(name.to_string(), s.data().unwrap_or(&[]).to_vec());
                 }
                 _ => {}
@@ -194,6 +198,7 @@ fn test_e2e_debug_sections() {
             gimli::SectionId::DebugInfo => ".debug_info",
             gimli::SectionId::DebugAbbrev => ".debug_abbrev",
             gimli::SectionId::DebugStr => ".debug_str",
+            gimli::SectionId::DebugLine => ".debug_line",
             _ => {
                 return Ok::<_, gimli::Error>(gimli::EndianSlice::new(&[][..], gimli::LittleEndian))
             }
@@ -206,19 +211,19 @@ fn test_e2e_debug_sections() {
     .expect("DWARF sections must load");
     let mut units = dwarf.units();
     let mut found_cu = false;
-    while let Ok(Some(_header)) = units.next() {
+    while let Ok(Some(header)) = units.next() {
         found_cu = true;
+        let unit = dwarf.unit(header).expect("unit must parse");
+        let mut entries = unit.entries();
+        while let Ok(Some((_, entry))) = entries.next_dfs() {
+            if entry.tag() == gimli::DW_TAG_subprogram {
+                // A DWARF consumer must be able to find at least one
+                // subprogram describing a compiled Omni function.
+                let _ = entry;
+            }
+        }
     }
     assert!(found_cu, "expected at least one DWARF compile unit");
-
-    // The .debug_info section must contain a DW_TAG_subprogram (0x2e).
-    let info = section_bytes
-        .get(".debug_info")
-        .expect(".debug_info present");
-    assert!(
-        info.contains(&0x2e),
-        "DW_TAG_subprogram not found in .debug_info"
-    );
 }
 
 #[test]

@@ -8,7 +8,7 @@
 
 - **Project Genesis:** Accepted (repository and governance baseline established).
 - **Stage A (Working Core):** **In progress** (core compiler, `src/interpret.py`, and `conformance.rs`/`e2e.rs`/`stage_a_exhaustive.rs`/`stage_a_usefulness.rs` pass; interpreter now supports `if`/`else`/`while`/`break`/`continue`, assignment, and `<=`/`>=`; cross-block loop variables fixed via transitive codegen liveness with nested-while differential test; pre-loop bindings preserved and branch/loop values no longer leak across merges; undefined MIR register reads are now codegen errors instead of silent zeroes (DEC-2026-12-27-009); recursive `if`-return verified via recursion validation case; separate lexer/parser/compiler fuzz targets compile and run as a 20s-each Linux CI smoke job; remote CI run 52126362738 passed with 925k/642k/615k fuzz runs and no crashes; local `cargo-fuzz` on Windows MSVC not run; validation suite 8/8 PASS). See [stage-a-verification.md](evidence/stage-a-verification.md).
-- **Stage B (Production Platform):** **In progress** (foundation/tooling implemented and `stage_b_exhaustive`/`stage_b_fuzz` pass; pending formal Production Release Profile review and owner acceptance). See [stage-b-release-record.md](evidence/stage-b-release-record.md).
+- **Stage B (Production Platform):** **In progress** (foundation/tooling implemented and `stage_b_exhaustive`/`stage_b_fuzz` pass; DWARF `.debug_info`/`.debug_abbrev`/`.debug_str`/`.debug_line` sections emitted and gimli round-trip verified (tests `test_e2e_debug_sections`, `dwarf::tests::test_emit_sections_multi_line_table_present`); pending formal Production Release Profile review and owner acceptance). See [stage-b-release-record.md](evidence/stage-b-release-record.md).
 - **License:** MIT (`LICENSE` at repository root; owner-confirmed).
 - **Goal v2.3.0 Decisions:** §2.2 model choices (ownership/borrowing, threads and channels, result types, nominal typing with explicit inference) confirmed; §9.4 specification-defect paragraph retained in §9.4.
 - **Stage C (Self-Hosting & Compiler Trust):** Not started (`src/bootstrap/omni_stage1.omni` is a 25-line stub; no self-hosting compiler or DDC exists).
@@ -16,5 +16,5 @@
 ## Immediate Next Actions
 
 1. Restore MSVC Build Tools (`link.exe`) in the local environment and run `cargo test` + `cargo clippy` to obtain fresh local verification evidence.
-2. Complete Stage B gaps (full `omni-fmt` AST formatting, JSON-RPC parser in `omni-lsp`, complete DWARF line/variable tables, registry/remote package support).
+2. Complete remaining Stage B gaps (full `omni-fmt` AST formatting, JSON-RPC parser in `omni-lsp`, DW_AT_stmt_list wiring to `.debug_line`, registry/remote package support).
 3. Replace the `src/bootstrap/omni_stage1.omni` stub with a real Omni-in-Omni compiler before claiming Stage C progress.
