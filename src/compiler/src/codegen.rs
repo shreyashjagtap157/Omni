@@ -324,6 +324,7 @@ impl Codegen {
                 let mut srcs = Vec::new();
                 for &reg in block_param_regs.get(target).cloned().unwrap_or_default().iter() {
                     let mut src = reg;
+                                    let mut found_source = false;
                     if let Some(phis) = phi_info.get(target) {
                         for (dst, sources) in phis {
                             if *dst == reg {
@@ -332,10 +333,33 @@ impl Codegen {
                                         if let Value::Register(sreg_idx) = sreg {
                                             src = *sreg_idx;
                                         }
+                                                        found_source = true;
                                         break;
                                     }
                                 }
-                                break;
+                                                if found_source {
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    // If no phi source matched this edge's source block (e.g. Continue
+                                    // from an arbitrary sub-block inside a loop body), default to the
+                                    // back-edge source (second phi source) instead of the phi destination,
+                                    // which would otherwise get zeroed by value_to_crane.
+                                    if !found_source {
+                                        // The phi has 2 sources: [0] = parent initial value, [1] = back-edge value
+                                        // Use back-edge source for Continue edges from inside the loop body.
+                                        if let Some(phis) = phi_info.get(target) {
+                                            for (dst, sources) in phis {
+                                                if *dst == reg {
+                                                    if let Some((back_sreg, _)) = sources.get(1) {
+                                                        if let Value::Register(sreg_idx) = back_sreg {
+                                                            src = *sreg_idx;
+                                                        }
+                                                    }
+                                                    break;
+                                                }
                             }
                         }
                     }
