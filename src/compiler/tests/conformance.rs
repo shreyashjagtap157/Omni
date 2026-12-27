@@ -8,8 +8,15 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Serializes reference-interpreter invocations so only one `python3`
+/// process runs at a time. Spawning a python interpreter per test call
+/// concurrently under `cargo test` launches many interpreters at once and
+/// consumes large memory; this lock bounds that to a single process.
+static INTERPRETER_LOCK: Mutex<()> = Mutex::new(());
 
 /// Path to the Python reference interpreter, resolved relative to the crate root.
 fn interpreter_path() -> PathBuf {
@@ -51,6 +58,13 @@ fn run_interpreter(source: &str) -> String {
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     let temp_file = env::temp_dir().join(format!("omni_conformance_test_{n}_{safe}.omni"));
     fs::write(&temp_file, source).expect("write temp source file");
+
+    // Serialize interpreter launches: only one python process runs at a time.
+    // Recover from a poisoned lock rather than panicking, so a failure in one
+    // test does not break every later interpreter invocation.
+    let _lock = INTERPRETER_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
 
     let output = Command::new("python3")
         .arg(&exe)

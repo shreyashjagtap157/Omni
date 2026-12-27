@@ -1,0 +1,9 @@
+# Execution limits: 512 MB RAM and 2 logical cores.
+# Cargo parallelism and libtest parallelism are both capped so a plain
+# `cargo build` / `cargo test` cannot spawn many rustc, linker, or Python
+# processes at once (which spikes RAM and disk I/O).
+[build]
+jobs = 2
+
+[env]
+RUST_TEST_THREADS = "2"

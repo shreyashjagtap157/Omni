@@ -2,9 +2,14 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ "**" ]
   pull_request:
     branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -12,16 +17,28 @@ env:
 jobs:
   build-test:
     runs-on: windows-latest
-
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
           components: rustfmt, clippy
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src/compiler
 
       - name: Build
         run: cargo build
@@ -41,7 +58,12 @@ jobs:
 
       - name: Reproducible build check
         run: |
-          cargo run --bin omni-compile -- ../../examples/simple.omni build1.o
-          cargo run --bin omni-compile -- ../../examples/simple.omni build2.o
-          cmp build1.o build2.o
+          $b1 = Join-Path $env:RUNNER_TEMP "build1.o"
+          $b2 = Join-Path $env:RUNNER_TEMP "build2.o"
+          cargo run --bin omni-compile -- ../../tests/validation/01_core/01_01_hello.omni $b1
+          cargo run --bin omni-compile -- ../../tests/validation/01_core/01_01_hello.omni $b2
+          $h1 = (Get-FileHash $b1 -Algorithm SHA256).Hash
+          $h2 = (Get-FileHash $b2 -Algorithm SHA256).Hash
+          if ($h1 -ne $h2) { Write-Error "Non-deterministic build: $h1 != $h2"; exit 1 }
+          Write-Host "Reproducible build verified: $h1"
         working-directory: src/compiler

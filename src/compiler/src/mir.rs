@@ -1,4 +1,4 @@
-﻿//! Mid-level IR (MIR) for the Omni compiler
+//! Mid-level IR (MIR) for the Omni compiler
 //!
 //! Three-address code representation with basic block structure.
 //! MIR is the bridge between typed AST and low-level IR.
@@ -531,13 +531,16 @@ impl MirBuilder {
                 let header_block_obj = self.blocks.get_mut(&header_block).unwrap();
                 for (name, phi_dst, pre_reg) in &phi_specs {
                     let back_edge_src = post_vars.get(name).unwrap();
-                    header_block_obj.insts.insert(0, Inst::Phi {
-                        dst: phi_dst.clone(),
-                        sources: vec![
-                            (pre_reg.clone(), parent_id.clone()),
-                            (back_edge_src.clone(), body_block.clone()),
-                        ],
-                    });
+                    header_block_obj.insts.insert(
+                        0,
+                        Inst::Phi {
+                            dst: phi_dst.clone(),
+                            sources: vec![
+                                (pre_reg.clone(), parent_id.clone()),
+                                (back_edge_src.clone(), body_block.clone()),
+                            ],
+                        },
+                    );
                 }
 
                 // Continue in exit block.
@@ -2135,4 +2138,3 @@ mod tests {
         );
     }
 }
-

@@ -241,19 +241,29 @@ fn main() {
             _ => true,
         };
         if runtime_needs_rebuild {
+            // Build to a private temp file and atomically publish it, so
+            // concurrent compiler processes never write the shared cache
+            // object mid-link.
+            let runtime_tmp = env::temp_dir().join(format!("omni_runtime_{pid}_{n}.obj"));
             let rustc = Command::new("rustc")
                 .arg("--crate-type=lib")
                 .arg("--emit=obj")
                 .arg("-o")
-                .arg(&runtime_obj)
+                .arg(&runtime_tmp)
                 .arg(&runtime_src)
                 .output()
                 .expect("failed to run rustc for runtime");
             if !rustc.status.success() {
+                let _ = fs::remove_file(&runtime_tmp);
                 eprintln!(
                     "error: failed to compile runtime: {}",
                     String::from_utf8_lossy(&rustc.stderr)
                 );
+                process::exit(1);
+            }
+            if let Err(e) = fs::rename(&runtime_tmp, &runtime_obj) {
+                let _ = fs::remove_file(&runtime_tmp);
+                eprintln!("error: cannot publish runtime object {runtime_obj:?}: {e}");
                 process::exit(1);
             }
         }
@@ -290,6 +300,7 @@ fn main() {
             link.arg(format!("-Clink-arg={}", dep_obj.display()));
         }
         let link = link.output().expect("failed to run rustc linker");
+        let _ = fs::remove_file(&wrapper);
         if !link.status.success() {
             eprintln!(
                 "error: linking failed: {}",
@@ -301,6 +312,10 @@ fn main() {
             let run_out = Command::new(&exe_path)
                 .output()
                 .expect("failed to run executable");
+            let _ = fs::remove_file(&main_obj);
+            if !output_path.ends_with(".exe") {
+                let _ = fs::remove_file(&exe_path);
+            }
             print!("{}", String::from_utf8_lossy(&run_out.stdout));
             eprint!("{}", String::from_utf8_lossy(&run_out.stderr));
             process::exit(run_out.status.code().unwrap_or(1));

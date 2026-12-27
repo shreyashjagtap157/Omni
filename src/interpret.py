@@ -221,9 +221,15 @@ class Lexer:
             else:
                 self.add_token(TokenKind.BANG)
         elif c == '<':
-            self.add_token(TokenKind.LESS)
+            if self.match('='):
+                self.add_token(TokenKind.LESS_EQUAL)
+            else:
+                self.add_token(TokenKind.LESS)
         elif c == '>':
-            self.add_token(TokenKind.GREATER)
+            if self.match('='):
+                self.add_token(TokenKind.GREATER_EQUAL)
+            else:
+                self.add_token(TokenKind.GREATER)
         elif c == '+':
             if self.match('='):
                 self.add_token(TokenKind.PLUSEQ)
@@ -355,6 +361,14 @@ class ReturnValue(Exception):
         super().__init__()
 
 
+class BreakSignal(Exception):
+    """Control-flow exception for `break`."""
+
+
+class ContinueSignal(Exception):
+    """Control-flow exception for `continue`."""
+
+
 def is_digit(c: str) -> bool:
     return '0' <= c <= '9'
 
@@ -447,6 +461,34 @@ class ExprStmt(Stmt):
 
 
 @dataclass
+class BlockStmt(Stmt):
+    block: Block
+
+
+@dataclass
+class IfStmt(Stmt):
+    condition: Expr
+    then_block: Block
+    else_block: Optional[Block] = None
+
+
+@dataclass
+class WhileStmt(Stmt):
+    condition: Expr
+    body: Block
+
+
+@dataclass
+class BreakStmt(Stmt):
+    pass
+
+
+@dataclass
+class ContinueStmt(Stmt):
+    pass
+
+
+@dataclass
 class Item:
     """A top-level program item."""
     stmt: Optional[Stmt] = None
@@ -535,7 +577,29 @@ class Parser:
         return Block(statements=statements, value=value)
 
     def parse_statement(self) -> Stmt:
-        """Parse a statement: let binding, return, or expression."""
+        """Parse a statement: let binding, return, control flow, or expression."""
+        if self.match(TokenKind.IF):
+            condition = self.expression()
+            then_block = self.parse_block()
+            else_block: Optional[Block] = None
+            if self.match(TokenKind.ELSE):
+                if self.check((TokenKind.IF,)):
+                    else_block = Block(statements=[self.parse_statement()])
+                else:
+                    else_block = self.parse_block()
+            return IfStmt(condition=condition, then_block=then_block, else_block=else_block)
+        if self.match(TokenKind.WHILE):
+            condition = self.expression()
+            body = self.parse_block()
+            return WhileStmt(condition=condition, body=body)
+        if self.match(TokenKind.BREAK):
+            self.match(TokenKind.SEMICOLON)
+            return BreakStmt()
+        if self.match(TokenKind.CONTINUE):
+            self.match(TokenKind.SEMICOLON)
+            return ContinueStmt()
+        if self.check((TokenKind.LEFT_BRACE,)):
+            return BlockStmt(block=self.parse_block())
         if self.match(TokenKind.LET):
             name = self.consume(TokenKind.IDENTIFIER, "Expect variable name after 'let'.")
             self.consume(TokenKind.ASSIGN, "Expect '=' after variable name in 'let'.")
@@ -586,7 +650,10 @@ class Parser:
         return self.expression()
 
     def expression(self) -> Expr:
-        return self.equality()
+        expr = self.equality()
+        if isinstance(expr, Variable) and self.match(TokenKind.ASSIGN):
+            return Assign(name=expr.name, value=self.expression())
+        return expr
 
     def equality(self) -> Expr:
         expr = self.comparison()
@@ -674,7 +741,7 @@ class Parser:
         elif self.match(TokenKind.NIL):
             return Literal(None)
 
-        return Literal(None)
+        raise Exception(f"Line {self.peek().line}: Unexpected token '{self.peek().lexeme}'")
 
     def match(self, *kinds: TokenKind) -> bool:
         if self.check(kinds):
@@ -819,7 +886,38 @@ class Interpreter:
             raise ReturnValue(value)
         if isinstance(stmt, ExprStmt):
             return self.evaluate(stmt.expr)
+        if isinstance(stmt, BlockStmt):
+            return self._eval_block_statements(stmt.block)
+        if isinstance(stmt, IfStmt):
+            if self._is_truthy(self.evaluate(stmt.condition)):
+                return self._eval_block_statements(stmt.then_block)
+            if stmt.else_block is not None:
+                return self._eval_block_statements(stmt.else_block)
+            return NilValue()
+        if isinstance(stmt, WhileStmt):
+            last: Value = NilValue()
+            while self._is_truthy(self.evaluate(stmt.condition)):
+                try:
+                    last = self._eval_block_statements(stmt.body)
+                except BreakSignal:
+                    break
+                except ContinueSignal:
+                    continue
+            return last
+        if isinstance(stmt, BreakStmt):
+            raise BreakSignal()
+        if isinstance(stmt, ContinueStmt):
+            raise ContinueSignal()
         return NilValue()
+
+    def _eval_block_statements(self, block: Block) -> Value:
+        """Evaluate a statement block's statements and optional final expression."""
+        last: Value = NilValue()
+        for stmt in block.statements:
+            last = self._eval_stmt(stmt)
+        if block.value is not None:
+            last = self.evaluate(block.value)
+        return last
 
     def _eval_mod(self, mod: ModItem) -> Value:
         """Evaluate a module item: create a child environment and evaluate its body."""
