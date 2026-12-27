@@ -368,6 +368,18 @@ fn test_differential_recursion_fact() {
 }
 
 #[test]
+fn test_differential_while_preserves_preloop_bindings() {
+    assert_compiler_matches_interpreter(
+        "let base = 10;\n\
+         let i = 0;\n\
+         while i < 3 {\n\
+             let i = i + 1;\n\
+         }\n\
+         print(base + i);",
+    );
+}
+
+#[test]
 fn test_differential_nested_while() {
     assert_compiler_matches_interpreter(
         "let i = 0;\n\

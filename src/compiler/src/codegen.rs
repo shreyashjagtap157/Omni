@@ -378,7 +378,7 @@ impl Codegen {
         // For each edge (source -> target), the source register to pass for
         // each block-parameter position of `target`. Phi destination
         // parameters take their source value from the edge they came from.
-        let mut edge_source_regs: HashMap<(String, String), Vec<usize>> = HashMap::new();
+        let mut edge_source_regs: HashMap<(String, String), Vec<Value>> = HashMap::new();
         for (target, preds_list) in &preds {
             for source in preds_list {
                 let mut srcs = Vec::new();
@@ -388,16 +388,16 @@ impl Codegen {
                     .unwrap_or_default()
                     .iter()
                 {
-                    let mut src = reg;
+                    let mut src = Value::Register(reg);
                     let mut found_source = false;
                     if let Some(phis) = phi_info.get(target) {
                         for (dst, sources) in phis {
                             if *dst == reg {
                                 for (sreg, sblock) in sources {
                                     if sblock == source {
-                                        if let Value::Register(sreg_idx) = sreg {
-                                            src = *sreg_idx;
-                                        }
+                                        // Keep the full Value: constant propagation
+                                        // may have replaced a phi source with an immediate.
+                                        src = sreg.clone();
                                         found_source = true;
                                         break;
                                     }
@@ -410,16 +410,15 @@ impl Codegen {
                     }
                     // If no phi source matched this edge's source block (e.g. Continue
                     // from an arbitrary sub-block inside a loop body), default to the
-                    // back-edge source (second phi source) instead of the phi destination,
-                    // which would otherwise get zeroed by value_to_crane.
+                    // back-edge source (second phi source) instead of the phi destination.
                     if !found_source {
                         // The phi has 2 sources: [0] = parent initial value, [1] = back-edge value
                         // Use back-edge source for Continue edges from inside the loop body.
                         if let Some(phis) = phi_info.get(target) {
                             for (dst, sources) in phis {
                                 if *dst == reg {
-                                    if let Some((Value::Register(sreg_idx), _)) = sources.get(1) {
-                                        src = *sreg_idx;
+                                    if let Some((sreg, _)) = sources.get(1) {
+                                        src = sreg.clone();
                                     }
                                     break;
                                 }
@@ -899,27 +898,19 @@ fn emit_inst(
 
 fn value_to_crane(
     builder: &mut FunctionBuilder,
-    declared: &mut HashSet<u32>,
+    _declared: &mut HashSet<u32>,
     defined: &mut HashSet<u32>,
     value: &Value,
 ) -> CodegenResult<ir::Value> {
     match value {
         Value::Register(n) => {
             let n = *n as u32;
-            let var = Variable::from_u32(n);
             if !defined.contains(&n) {
-                // Register not yet def'd in this block (cross-block read).
-                // Defining it to zero keeps behavior defined instead of
-                // panicking on an uninitialized variable.
-                if !declared.contains(&n) {
-                    builder.declare_var(var, types::I64);
-                    declared.insert(n);
-                }
-                let zero = builder.ins().iconst(types::I64, 0);
-                builder.def_var(var, zero);
-                defined.insert(n);
+                return Err(CodegenError {
+                    message: format!("codegen: use of undefined register r{n}"),
+                });
             }
-            Ok(builder.use_var(var))
+            Ok(builder.use_var(Variable::from_u32(n)))
         }
         Value::Immediate(imm) => imm_to_crane(builder, imm),
         Value::Stack(offset) => Ok(builder.ins().iconst(types::I64, *offset as i64)),
@@ -1200,16 +1191,16 @@ fn block_call_args(
     defined: &mut HashSet<u32>,
     target: &str,
     source_block: &str,
-    edge_source_regs: &HashMap<(String, String), Vec<usize>>,
+    edge_source_regs: &HashMap<(String, String), Vec<Value>>,
 ) -> CodegenResult<Vec<ir::Value>> {
     let mut args = Vec::new();
-    for &src_reg in edge_source_regs
+    for src in edge_source_regs
         .get(&(source_block.to_string(), target.to_string()))
         .cloned()
         .unwrap_or_default()
         .iter()
     {
-        let val = value_to_crane(builder, declared, defined, &Value::Register(src_reg))?;
+        let val = value_to_crane(builder, declared, defined, src)?;
         args.push(val);
     }
     Ok(args)

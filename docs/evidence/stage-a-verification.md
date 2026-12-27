@@ -31,7 +31,7 @@ cargo test --manifest-path src/compiler/Cargo.toml --test conformance --test e2e
 ## Revision 2026-12-27 (Current Tree)
 
 - **Full Suite Command:** `cargo test --jobs 2 -- --test-threads=1`
-- **Result:** 28 unit + 36 conformance + 19 e2e + 950 exhaustive + 4 stage_a_exhaustive + 1 stage_a_usefulness + 4 stage_b_exhaustive + 2 stage_b_fuzz passed, 0 failed.
+- **Result:** 28 unit + 37 conformance + 20 e2e + 950 exhaustive + 4 stage_a_exhaustive + 1 stage_a_usefulness + 4 stage_b_exhaustive + 2 stage_b_fuzz passed, 0 failed. Includes new `test_differential_while_preserves_preloop_bindings` and `test_e2e_undefined_register_is_codegen_error` (undefined MIR register rejection, DEC-2026-12-27-009).
 - **Formatting / Lints:** `cargo fmt --check` clean; `cargo clippy --all-targets -- -D warnings` clean.
 - **Validation Suite:** `PASS=8 FAIL=0 TIMEOUT=0 SKIP=0` (includes `01_08_branching` and `01_10_recursion`).
 - **Cross-block loop variables:** fixed via transitive codegen liveness (DEC-2026-12-27-006); `test_differential_nested_while` passes.

@@ -51,6 +51,37 @@ fn compile_source_with_opts(source: &str, profile: bool) -> Vec<u8> {
 }
 
 #[test]
+fn test_e2e_undefined_register_is_codegen_error() {
+    let mut blocks = std::collections::HashMap::new();
+    blocks.insert(
+        "entry".to_string(),
+        mir::Block {
+            id: "entry".to_string(),
+            insts: Vec::new(),
+            terminator: Some(mir::Terminator::Return {
+                value: Some(mir::Value::Register(99)),
+            }),
+        },
+    );
+    let module = mir::MirModule {
+        blocks,
+        entry: "entry".to_string(),
+        globals: Vec::new(),
+        functions: Vec::new(),
+    };
+    let cg = Codegen::new().expect("codegen init failed");
+    let err = match cg.compile_module(&module, true) {
+        Ok(_) => panic!("undefined register must be rejected"),
+        Err(e) => e,
+    };
+    assert!(
+        err.message.contains("undefined register r99"),
+        "unexpected error: {}",
+        err.message
+    );
+}
+
+#[test]
 fn test_e2e_const_return() {
     // `let x = 42;` style: a single const then return (MIR Return from
     // builder defaults). Use an expression statement producing a number.

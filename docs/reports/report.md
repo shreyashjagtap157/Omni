@@ -4,11 +4,11 @@
 
 | Category | Test | Status | Time (ms) | Peak RSS (KB) | Notes |
 |---|---|---|---|---|---|
-| 01_core | 01_01_hello | PASS | 315 | 0 | - |
-| 01_core | 01_02_arithmetic | PASS | 251 | 0 | - |
-| 01_core | 01_03_overflow | PASS | 253 | 0 | - |
-| 01_core | 01_04_div_zero | PASS | 278 | 0 | - |
-| 01_core | 01_06_logic | PASS | 253 | 0 | - |
-| 01_core | 01_07_scoping | PASS | 264 | 0 | - |
-| 01_core | 01_08_branching | PASS | 258 | 0 | - |
-| 01_core | 01_10_recursion | PASS | 316 | 0 | - |
+| 01_core | 01_01_hello | PASS | 415 | 0 | - |
+| 01_core | 01_02_arithmetic | PASS | 368 | 0 | - |
+| 01_core | 01_03_overflow | PASS | 409 | 0 | - |
+| 01_core | 01_04_div_zero | PASS | 377 | 0 | - |
+| 01_core | 01_06_logic | PASS | 401 | 0 | - |
+| 01_core | 01_07_scoping | PASS | 381 | 0 | - |
+| 01_core | 01_08_branching | PASS | 362 | 0 | - |
+| 01_core | 01_10_recursion | PASS | 347 | 0 | - |

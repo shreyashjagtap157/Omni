@@ -447,6 +447,10 @@ impl MirBuilder {
                 // The block that falls into the loop header on the first
                 // iteration (the current block before the loop).
                 let parent_id = self.current_block.take().unwrap();
+                // Preserve instructions already emitted in the parent block;
+                // resetting current_insts for the header must not drop them.
+                let parent_insts = std::mem::take(&mut self.current_insts);
+                let saved_last_value = self.last_block_value.clone();
 
                 // ---- Header block: phis + condition ----
                 // Create the phi destination registers before emitting the
@@ -485,7 +489,7 @@ impl MirBuilder {
                 // the condition check on every entry, including the first.
                 let parent_block = Block {
                     id: parent_id.clone(),
-                    insts: std::mem::take(&mut self.current_insts),
+                    insts: parent_insts,
                     terminator: Some(Terminator::Jump {
                         target: header_block.clone(),
                     }),
@@ -556,9 +560,11 @@ impl MirBuilder {
                     );
                 }
 
-                // Continue in exit block.
+                // Continue in exit block. A loop's body expressions must not
+                // become the enclosing block's return value.
                 self.current_block = Some(exit_block);
                 self.current_insts = Vec::new();
+                self.last_block_value = saved_last_value;
 
                 // After the loop, each loop-carried variable holds the value
                 // computed by the last iteration (a persistent register), so
@@ -683,6 +689,7 @@ impl MirBuilder {
                 // SSA phi nodes at the merge block for variables bound
                 // differently on the then/else paths.
                 let vars_pre_if = self.vars.clone();
+                let saved_last_value = self.last_block_value.clone();
 
                 // Current block ends with JumpIf -> then/else.
                 let parent_id = self.current_block.take().unwrap();
@@ -697,10 +704,12 @@ impl MirBuilder {
                 };
                 self.blocks.insert(parent_id.clone(), parent_block);
 
-                // Emit then block -> jump to merge.
+                // Emit then block -> jump to merge. Branch-local expression
+                // values must not leak out as the enclosing block's value.
                 self.current_block = Some(then_block.clone());
                 self.current_insts = Vec::new();
                 self.vars = vars_pre_if.clone();
+                self.last_block_value = saved_last_value.clone();
                 for s in then_branch {
                     self.emit_stmt(s)?;
                 }
@@ -726,6 +735,7 @@ impl MirBuilder {
                 self.current_block = Some(else_block.clone());
                 self.current_insts = Vec::new();
                 self.vars = vars_pre_if.clone();
+                self.last_block_value = saved_last_value.clone();
                 if let Some(stmts) = else_branch {
                     for s in stmts {
                         self.emit_stmt(s)?;
@@ -749,6 +759,7 @@ impl MirBuilder {
                 // Continue in merge block.
                 self.current_block = Some(merge_block.clone());
                 self.current_insts = Vec::new();
+                self.last_block_value = saved_last_value;
                 // Build SSA phi nodes at the merge block for every variable
                 // bound to different registers on the then and else paths.
                 // Each phi merges the incoming values so codegen can lower
