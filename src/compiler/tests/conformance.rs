@@ -368,6 +368,23 @@ fn test_differential_recursion_fact() {
 }
 
 #[test]
+fn test_differential_nested_while() {
+    assert_compiler_matches_interpreter(
+        "let i = 0;\n\
+         let sum = 0;\n\
+         while i < 3 {\n\
+             let j = 0;\n\
+             while j < 2 {\n\
+                 let sum = sum + 1;\n\
+                 let j = j + 1;\n\
+             }\n\
+             let i = i + 1;\n\
+         }\n\
+         print(sum);",
+    );
+}
+
+#[test]
 fn test_differential_nested_if_else() {
     assert_compiler_matches_interpreter(
         "let x = 2;\n\

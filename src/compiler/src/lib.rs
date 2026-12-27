@@ -458,7 +458,6 @@ pub fn compile_with_options(
     mir::verify(&module).map_err(|e| CompilerError {
         message: format!("MIR verify (post-opt): {e}"),
     })?;
-
     if profile {
         profiling::instrument(&mut module);
     }

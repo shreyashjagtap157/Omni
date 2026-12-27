@@ -51,7 +51,7 @@
 
 | Charter Area | Status | Notes |
 |---|---|---|
-| **Stage A: Working Core** | **In progress** | Spec, reference interpreter, native Cranelift compiler, differential conformance suite, and diagnostics tested on patched tree; open codegen defects (`while`/`for` cross-block, recursive `if`-return) and `cargo-fuzz` not run. |
+| **Stage A: Working Core** | **In progress** | Spec, reference interpreter, native Cranelift compiler, differential conformance suite, and diagnostics tested on patched tree; cross-block loop variables fixed via transitive codegen liveness and recursive `if`-return verified; `cargo-fuzz` not run. |
 | **Stage B: Production Platform** | **In progress** | Stdlib runtime, MIR optimizations, DWARF v4, profiling, `omni-fmt`/`lint`/`lsp`/`doc`/`test`, `package.rs` (local + registry + lockfiles), and `stage_b_exhaustive`/`stage_b_fuzz` tested on patched tree; pending CI release run, transitive SBOM with licenses/hashes, and formal accessibility evaluation. |
 | **Stage C: Self-Hosting & Trust** | **Not Started** | Excluded from current scope per owner instruction. |
 | **Verification Evidence** | **Freshly Verified** | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (0 warnings), and `cargo test --lib` (28/28 passed with `vcvars64.bat`). |

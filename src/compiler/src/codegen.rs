@@ -296,8 +296,59 @@ impl Codegen {
             }
         }
 
-        // Block parameters for each block: registers live at entry whose
-        // definition is on a predecessor edge, in deterministic order.
+        // Transitive liveness: a live-in register defined in a dominating
+        // block must be threaded through every intermediate block as a block
+        // parameter, otherwise cross-block reads (e.g. an outer loop variable
+        // used after an inner loop) are undefined at the use site.
+        let use_sets: HashMap<String, HashSet<usize>> = early_reads
+            .iter()
+            .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
+            .collect();
+        let def_sets: HashMap<String, HashSet<usize>> = defs
+            .iter()
+            .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
+            .collect();
+        let mut live_in: HashMap<String, HashSet<usize>> =
+            blocks.keys().map(|b| (b.clone(), HashSet::new())).collect();
+        let mut live_out: HashMap<String, HashSet<usize>> = live_in.clone();
+        loop {
+            let mut changed = false;
+            for bid in blocks.keys() {
+                let mut out: HashSet<usize> = HashSet::new();
+                for succ in succs.get(bid).into_iter().flatten() {
+                    out.extend(live_in.get(succ).into_iter().flatten().copied());
+                    if let Some(phis) = phi_info.get(succ) {
+                        for (_, sources) in phis {
+                            let matched = sources
+                                .iter()
+                                .find(|(_, sblock)| sblock == bid)
+                                .or_else(|| sources.get(1));
+                            if let Some((Value::Register(r), _)) = matched {
+                                out.insert(*r);
+                            }
+                        }
+                    }
+                }
+                let mut lin = use_sets.get(bid).cloned().unwrap_or_default();
+                let defs_b = def_sets.get(bid).cloned().unwrap_or_default();
+                for r in &out {
+                    if !defs_b.contains(r) {
+                        lin.insert(*r);
+                    }
+                }
+                if live_in.get(bid) != Some(&lin) || live_out.get(bid) != Some(&out) {
+                    live_in.insert(bid.clone(), lin);
+                    live_out.insert(bid.clone(), out);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // Block parameters for each block: registers live at entry plus phi
+        // destinations, in deterministic order.
         let mut block_param_regs: HashMap<String, Vec<usize>> = HashMap::new();
         for bid in blocks.keys() {
             // The entry block has no predecessors, so it receives no
@@ -308,7 +359,7 @@ impl Codegen {
                 block_param_regs.insert(bid.clone(), Vec::new());
                 continue;
             }
-            let mut regs: Vec<usize> = early_reads
+            let mut regs: Vec<usize> = live_in
                 .get(bid)
                 .cloned()
                 .unwrap_or_default()

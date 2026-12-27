@@ -452,8 +452,16 @@ impl MirBuilder {
                 // Create the phi destination registers before emitting the
                 // condition so the condition reads the phi destinations (the
                 // current loop-carried values) rather than undefined registers.
+                // Only variables reassigned in the body need a loop-carried
+                // phi; unmodified variables would otherwise get a self-
+                // referential phi and lose their value across the back edge.
+                let mut assigned = HashSet::new();
+                collect_assigned_vars(body, &mut assigned);
                 let mut phi_specs: Vec<(String, Value, Value)> = Vec::new();
                 for (name, pre_reg) in &vars_pre_loop {
+                    if !assigned.contains(name) {
+                        continue;
+                    }
                     let phi_dst = self.next_reg();
                     self.vars.insert(name.clone(), phi_dst.clone());
                     phi_specs.push((name.clone(), phi_dst, pre_reg.clone()));
@@ -511,6 +519,11 @@ impl MirBuilder {
                     self.blocks.insert(current_id.clone(), block);
                 }
 
+                // The block that actually reaches the header back edge: the
+                // body block normally, or an inner merge block when the body
+                // ends in nested control flow.
+                let back_edge_id = current_id;
+
                 // Body jumps back to the header to re-check the condition.
                 // Only insert body_block if it hasn't been finalized already
                 // (e.g. by break/continue at the top level of the body).
@@ -537,7 +550,7 @@ impl MirBuilder {
                             dst: phi_dst.clone(),
                             sources: vec![
                                 (pre_reg.clone(), parent_id.clone()),
-                                (back_edge_src.clone(), body_block.clone()),
+                                (back_edge_src.clone(), back_edge_id.clone()),
                             ],
                         },
                     );
@@ -1193,9 +1206,35 @@ impl Default for MirBuilder {
     }
 }
 
-/// MIR Optimizations (Stage B).
-///
-/// Runs constant folding, copy propagation, and dead code elimination to a
+/// Collect variable names rebound (`let` / `for`) anywhere in a statement list.
+fn collect_assigned_vars(stmts: &[Stmt], out: &mut HashSet<String>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Let { name, .. } => {
+                out.insert(name.clone());
+            }
+            Stmt::Block(items) | Stmt::Mod { items, .. } => collect_assigned_vars(items, out),
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_assigned_vars(then_branch, out);
+                if let Some(items) = else_branch {
+                    collect_assigned_vars(items, out);
+                }
+            }
+            Stmt::While { body, .. } => collect_assigned_vars(body, out),
+            Stmt::For { var, body, .. } => {
+                out.insert(var.clone());
+                collect_assigned_vars(body, out);
+            }
+            Stmt::Impl { methods, .. } => collect_assigned_vars(methods, out),
+            _ => {}
+        }
+    }
+}
+
 /// Verify structural invariants of a `MirModule`:
 /// - `entry` block exists in `module.blocks`
 /// - Every basic block has a `Terminator`
@@ -1244,6 +1283,9 @@ pub fn verify(module: &MirModule) -> Result<(), String> {
     Ok(())
 }
 
+/// MIR Optimizations (Stage B).
+///
+/// Runs constant folding, copy propagation, and dead code elimination to a
 /// fixpoint. All passes are conservative: control-flow and side-effecting
 /// instructions are never removed or reordered.
 pub fn optimize(module: &mut MirModule) -> Result<(), String> {
