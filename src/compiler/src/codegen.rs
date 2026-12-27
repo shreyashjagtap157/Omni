@@ -202,6 +202,161 @@ impl Codegen {
         let entry_blk = block_map.get(entry).cloned().ok_or_else(|| CodegenError {
             message: format!("entry block {entry} not found"),
         })?;
+        // ---- Control-flow and liveness analysis for block parameters -----
+        //
+        // A block's live-in registers are values defined on a predecessor edge;
+        // they must be passed as Cranelift block parameters (SSA phi inputs) so
+        // cross-block reads see the right value.
+        let mut preds: HashMap<String, Vec<String>> = HashMap::new();
+        let mut succs: HashMap<String, Vec<String>> = HashMap::new();
+        let mut early_reads: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut defs: HashMap<String, Vec<usize>> = HashMap::new();
+        for (bid, block) in blocks {
+            preds.entry(bid.clone()).or_default();
+            succs.entry(bid.clone()).or_default();
+            let mut early = Vec::new();
+            let mut d = Vec::new();
+            let mut defined_so_far: HashSet<usize> = HashSet::new();
+            for inst in &block.insts {
+                for r in inst_read_regs(inst) {
+                    if !defined_so_far.contains(&r) {
+                        early.push(r);
+                    }
+                }
+                for r in inst_def_regs(inst) {
+                    defined_so_far.insert(r);
+                    d.push(r);
+                }
+            }
+            if let Some(term) = &block.terminator {
+                let tr: Vec<usize> = match term {
+                    Terminator::JumpIf { cond, .. } => reg_of(cond),
+                    Terminator::Return { value } => value.iter().flat_map(reg_of).collect(),
+                    Terminator::Jump { .. }
+                    | Terminator::Break { .. }
+                    | Terminator::Continue { .. }
+                    | Terminator::Unreachable => Vec::new(),
+                };
+                for r in tr {
+                    if !defined_so_far.contains(&r) {
+                        early.push(r);
+                    }
+                }
+            }
+            early_reads.insert(bid.clone(), early);
+            defs.insert(bid.clone(), d);
+            match &block.terminator {
+                Some(Terminator::Jump { target }) => {
+                    preds.entry(target.clone()).or_default().push(bid.clone());
+                    succs.get_mut(bid).unwrap().push(target.clone());
+                }
+                Some(Terminator::JumpIf {
+                    then_target,
+                    else_target,
+                    ..
+                }) => {
+                    preds.entry(then_target.clone()).or_default().push(bid.clone());
+                    preds.entry(else_target.clone()).or_default().push(bid.clone());
+                    succs
+                        .get_mut(bid)
+                        .unwrap()
+                        .push(then_target.clone());
+                    succs.get_mut(bid).unwrap().push(else_target.clone());
+                }
+                Some(Terminator::Break { target })
+                | Some(Terminator::Continue { target }) => {
+                    preds.entry(target.clone()).or_default().push(bid.clone());
+                    succs.get_mut(bid).unwrap().push(target.clone());
+                }
+                _ => {}
+            }
+        }
+
+        // Collect phi info: phi destination registers are block parameters
+        // (fed by block-call arguments on each incoming edge). Block
+        // parameters themselves are derived below from early_reads plus
+        // these phi destinations, not from a separate liveness fixpoint.
+        let mut phi_info: HashMap<String, Vec<(usize, Vec<(Value, String)>)>> = HashMap::new();
+        for (bid, block) in blocks {
+            let mut phis = Vec::new();
+            for inst in &block.insts {
+                if let Inst::Phi { dst, sources } = inst {
+                    if let Value::Register(dst_reg) = dst {
+                        phis.push((*dst_reg, sources.clone()));
+                    }
+                }
+            }
+            if !phis.is_empty() {
+                phi_info.insert(bid.clone(), phis);
+            }
+        }
+
+        // Block parameters for each block: registers live at entry whose
+        // definition is on a predecessor edge, in deterministic order.
+        let mut block_param_regs: HashMap<String, Vec<usize>> = HashMap::new();
+        for bid in blocks.keys() {
+            // The entry block has no predecessors, so it receives no
+            // edge-passed block parameters: its live-in values are the
+            // function parameters, bound separately via
+            // append_block_params_for_function_params above.
+            if bid == entry {
+                block_param_regs.insert(bid.clone(), Vec::new());
+                continue;
+            }
+            let mut regs: Vec<usize> =
+                early_reads.get(bid).cloned().unwrap_or_default().into_iter().collect();
+            if let Some(phis) = phi_info.get(bid) {
+                for (dst, _) in phis {
+                    regs.push(*dst);
+                }
+            }
+            regs.sort_unstable();
+            regs.dedup();
+            block_param_regs.insert(bid.clone(), regs);
+        }
+
+        // For each edge (source -> target), the source register to pass for
+        // each block-parameter position of `target`. Phi destination
+        // parameters take their source value from the edge they came from.
+        let mut edge_source_regs: HashMap<(String, String), Vec<usize>> = HashMap::new();
+        for (target, preds_list) in &preds {
+            for source in preds_list {
+                let mut srcs = Vec::new();
+                for &reg in block_param_regs.get(target).cloned().unwrap_or_default().iter() {
+                    let mut src = reg;
+                    if let Some(phis) = phi_info.get(target) {
+                        for (dst, sources) in phis {
+                            if *dst == reg {
+                                for (sreg, sblock) in sources {
+                                    if sblock == source {
+                                        if let Value::Register(sreg_idx) = sreg {
+                                            src = *sreg_idx;
+                                        }
+                                        break;
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    srcs.push(src);
+                }
+                edge_source_regs.insert((source.clone(), target.clone()), srcs);
+            }
+        }
+
+        // Append block parameters to every block that needs them.
+        let mut block_param_values: HashMap<String, Vec<ir::Value>> = HashMap::new();
+        for block_id in &order {
+            let blk = *block_map.get(block_id).unwrap();
+            let regs = block_param_regs.get(block_id).cloned().unwrap_or_default();
+            let mut params = Vec::new();
+            for _ in &regs {
+                params.push(builder.append_block_param(blk, types::I64));
+            }
+            block_param_values.insert(block_id.clone(), params);
+        }
+
         builder.append_block_params_for_function_params(entry_blk);
         builder.switch_to_block(entry_blk);
 
@@ -218,9 +373,23 @@ impl Codegen {
 
         for block_id in &order {
             let block = &blocks[block_id];
+
             builder.switch_to_block(*block_map.get(block_id).unwrap());
 
+            // Define live-in registers from their block parameters (SSA phi
+            // inputs) so cross-block reads see the value from the edge taken.
+            let regs = block_param_regs.get(block_id).cloned().unwrap_or_default();
+            let params = block_param_values.get(block_id).cloned().unwrap_or_default();
+
             let mut defined: HashSet<u32> = entry_defined.clone();
+            for (reg, &param) in regs.iter().zip(params.iter()) {
+                let var = Variable::from_u32(*reg as u32);
+                if declared.insert(*reg as u32) {
+                    builder.declare_var(var, types::I64);
+                }
+                builder.def_var(var, param);
+                defined.insert(*reg as u32);
+            }
 
             for inst in &block.insts {
                 emit_inst(&mut builder, &mut declared, &mut defined, &call_funcs, inst)?;
@@ -246,7 +415,15 @@ impl Codegen {
                     let blk = block_map.get(target).ok_or_else(|| CodegenError {
                         message: format!("unknown jump target {target}"),
                     })?;
-                    let dest = builder.func.dfg.block_call(*blk, &[]);
+                    let args = block_call_args(
+                        &mut builder,
+                        &mut declared,
+                        &mut defined,
+                        target,
+                        block_id,
+                        &edge_source_regs,
+                    )?;
+                    let dest = builder.func.dfg.block_call(*blk, &args);
                     builder.ins().build(
                         InstructionData::Jump {
                             opcode: Opcode::Jump,
@@ -259,7 +436,15 @@ impl Codegen {
                     let blk = block_map.get(target).ok_or_else(|| CodegenError {
                         message: format!("unknown break/continue target {target}"),
                     })?;
-                    let dest = builder.func.dfg.block_call(*blk, &[]);
+                    let args = block_call_args(
+                        &mut builder,
+                        &mut declared,
+                        &mut defined,
+                        target,
+                        block_id,
+                        &edge_source_regs,
+                    )?;
+                    let dest = builder.func.dfg.block_call(*blk, &args);
                     builder.ins().build(
                         InstructionData::Jump {
                             opcode: Opcode::Jump,
@@ -288,8 +473,24 @@ impl Codegen {
                     let else_blk = block_map.get(else_target).ok_or_else(|| CodegenError {
                         message: format!("unknown jump target {else_target}"),
                     })?;
-                    let then_dest = builder.func.dfg.block_call(*then_blk, &[]);
-                    let else_dest = builder.func.dfg.block_call(*else_blk, &[]);
+                    let then_args = block_call_args(
+                        &mut builder,
+                        &mut declared,
+                        &mut defined,
+                        then_target,
+                        block_id,
+                        &edge_source_regs,
+                    )?;
+                    let else_args = block_call_args(
+                        &mut builder,
+                        &mut declared,
+                        &mut defined,
+                        else_target,
+                        block_id,
+                        &edge_source_regs,
+                    )?;
+                    let then_dest = builder.func.dfg.block_call(*then_blk, &then_args);
+                    let else_dest = builder.func.dfg.block_call(*else_blk, &else_args);
                     builder.ins().build(
                         InstructionData::Brif {
                             opcode: Opcode::Brif,
@@ -602,7 +803,7 @@ fn emit_inst(
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
-        Inst::Phi { .. } => Ok(Value::Register(0)),
+        Inst::Phi { dst, .. } => Ok(dst.clone()),
     }
 }
 
@@ -807,6 +1008,127 @@ fn store_var(
         builder.def_var(var, val);
         defined.insert(*n as u32);
     }
+}
+
+/// Collect the virtual registers defined by a MIR instruction (its `dst`).
+fn inst_def_regs(inst: &Inst) -> Vec<usize> {
+    match inst {
+        Inst::Add { dst, .. }
+        | Inst::Sub { dst, .. }
+        | Inst::Mul { dst, .. }
+        | Inst::Div { dst, .. }
+        | Inst::Mod { dst, .. }
+        | Inst::Eq { dst, .. }
+        | Inst::Ne { dst, .. }
+        | Inst::Lt { dst, .. }
+        | Inst::Le { dst, .. }
+        | Inst::Gt { dst, .. }
+        | Inst::Ge { dst, .. }
+        | Inst::Neg { dst, .. }
+        | Inst::Not { dst, .. }
+        | Inst::Load { dst, .. }
+        | Inst::Const { dst, .. }
+        | Inst::Copy { dst, .. }
+        | Inst::LoadLocal { dst, .. } => {
+            if let Value::Register(n) = dst {
+                vec![*n]
+            } else {
+                Vec::new()
+            }
+        }
+        Inst::Call { dst, .. } => {
+            if let Value::Register(n) = dst {
+                vec![*n]
+            } else {
+                Vec::new()
+            }
+        }
+        Inst::Phi { dst, .. } => {
+            if let Value::Register(n) = dst {
+                vec![*n]
+            } else {
+                Vec::new()
+            }
+        }
+        Inst::Bind { .. }
+        | Inst::Store { .. }
+        | Inst::Jump { .. }
+        | Inst::JumpIfFalse { .. }
+        | Inst::JumpIfTrue { .. }
+        | Inst::Return { .. } => Vec::new(),
+    }
+}
+
+/// Collect the virtual registers read by a MIR instruction.
+fn inst_read_regs(inst: &Inst) -> Vec<usize> {
+    match inst {
+        Inst::Add { lhs, rhs, .. }
+        | Inst::Sub { lhs, rhs, .. }
+        | Inst::Mul { lhs, rhs, .. }
+        | Inst::Div { lhs, rhs, .. }
+        | Inst::Mod { lhs, rhs, .. }
+        | Inst::Eq { lhs, rhs, .. }
+        | Inst::Ne { lhs, rhs, .. }
+        | Inst::Lt { lhs, rhs, .. }
+        | Inst::Le { lhs, rhs, .. }
+        | Inst::Gt { lhs, rhs, .. }
+        | Inst::Ge { lhs, rhs, .. } => {
+            reg_of(lhs).into_iter().chain(reg_of(rhs)).collect()
+        }
+        Inst::Neg { src, .. } | Inst::Not { src, .. } => reg_of(src),
+        Inst::Load { src, .. } => reg_of(src),
+        Inst::Store { src, dst, .. } => reg_of(src).into_iter().chain(reg_of(dst)).collect(),
+        Inst::Call { args, dst: _, .. } => args
+            .iter()
+            .flat_map(reg_of)
+            .collect(),
+        Inst::JumpIfFalse { cond, .. } | Inst::JumpIfTrue { cond, .. } => reg_of(cond),
+        Inst::Bind { src, .. } => reg_of(src),
+        Inst::LoadLocal { .. } => Vec::new(),
+        Inst::Const { .. } => Vec::new(),
+        Inst::Jump { .. } => Vec::new(),
+        Inst::Return { value } => value.iter().flat_map(reg_of).collect(),
+        // Phi source registers are not early reads of this block; they are
+        // passed as block-call arguments on specific incoming edges via
+        // edge_source_regs. Only the phi destination is defined here.
+        Inst::Phi { .. } => Vec::new(),
+        Inst::Copy { src, .. } => reg_of(src),
+    }
+}
+
+/// Extract the register index from a `Value`, if it is a virtual register.
+fn reg_of(value: &Value) -> Vec<usize> {
+    match value {
+        Value::Register(n) => vec![*n],
+        _ => Vec::new(),
+    }
+}
+
+
+/// Compute the block-call argument values to pass from `source_block` to
+/// `target`: one value per block-parameter register of `target`, in order.
+/// For a phi destination parameter, the value passed is the phi's source
+/// value on this edge; for an ordinary live-in parameter it is the
+/// current block's value of that register.
+fn block_call_args(
+    builder: &mut FunctionBuilder,
+    declared: &mut HashSet<u32>,
+    defined: &mut HashSet<u32>,
+    target: &str,
+    source_block: &str,
+    edge_source_regs: &HashMap<(String, String), Vec<usize>>,
+) -> CodegenResult<Vec<ir::Value>> {
+    let mut args = Vec::new();
+    for &src_reg in edge_source_regs
+        .get(&(source_block.to_string(), target.to_string()))
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+    {
+        let val = value_to_crane(builder, declared, defined, &Value::Register(src_reg))?;
+        args.push(val);
+    }
+    Ok(args)
 }
 
 /// Binary f64 operation on values that hold f64 bit patterns in i64 registers.

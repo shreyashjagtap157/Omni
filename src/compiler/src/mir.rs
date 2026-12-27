@@ -1,4 +1,4 @@
-//! Mid-level IR (MIR) for the Omni compiler
+﻿//! Mid-level IR (MIR) for the Omni compiler
 //!
 //! Three-address code representation with basic block structure.
 //! MIR is the bridge between typed AST and low-level IR.
@@ -403,18 +403,15 @@ impl MirBuilder {
             } => {
                 if let Some(expr) = initializer {
                     let value = self.emit_expr(expr)?;
-                    if let Some(existing @ Value::Register(_)) = self.vars.get(name).cloned() {
-                        self.current_insts.push(Inst::Copy {
-                            dst: existing,
-                            src: value,
-                        });
-                    } else {
-                        self.vars.insert(name.clone(), value.clone());
-                        self.current_insts.push(Inst::Bind {
-                            name: name.clone(),
-                            src: value,
-                        });
-                    }
+                    // Always bind the name to a fresh register (proper SSA).
+                    // Copy-in-place would alias the new value into an existing
+                    // register and break loop-carried SSA (the value would be
+                    // both a phi input and its own back-edge source).
+                    self.vars.insert(name.clone(), value.clone());
+                    self.current_insts.push(Inst::Bind {
+                        name: name.clone(),
+                        src: value,
+                    });
                 }
             }
             Stmt::Block(stmts) => {
@@ -430,23 +427,43 @@ impl MirBuilder {
                 self.finalize_block(Terminator::Return { value });
             }
             Stmt::While { condition, body } => {
-                let body_block = format!("while_body{}", self.block_ids);
+                let header_block = format!("while_header{}", self.block_ids);
                 self.block_ids += 1;
-                let recheck_block = format!("while_recheck{}", self.block_ids);
+                let body_block = format!("while_body{}", self.block_ids);
                 self.block_ids += 1;
                 let exit_block = format!("while_exit{}", self.block_ids);
                 self.block_ids += 1;
 
-                // Push loop targets so break/continue inside the body can
-                // target the condition re-check / exit blocks.
+                // continue re-checks the condition; break leaves the loop.
                 self.loop_stack
-                    .push((recheck_block.clone(), exit_block.clone()));
+                    .push((header_block.clone(), exit_block.clone()));
 
-                // Current block ends with JumpIf(cond) -> body/exit.
+                // Snapshot variable bindings before the loop so we can build
+                // SSA phi nodes at the loop header for loop-carried variables
+                // (defined before the loop on the entry edge and re-defined in
+                // the body on the back edge).
+                let vars_pre_loop = self.vars.clone();
+
+                // The block that falls into the loop header on the first
+                // iteration (the current block before the loop).
                 let parent_id = self.current_block.take().unwrap();
+
+                // ---- Header block: phis + condition ----
+                // Create the phi destination registers before emitting the
+                // condition so the condition reads the phi destinations (the
+                // current loop-carried values) rather than undefined registers.
+                let mut phi_specs: Vec<(String, Value, Value)> = Vec::new();
+                for (name, pre_reg) in &vars_pre_loop {
+                    let phi_dst = self.next_reg();
+                    self.vars.insert(name.clone(), phi_dst.clone());
+                    phi_specs.push((name.clone(), phi_dst, pre_reg.clone()));
+                }
+
+                self.current_block = Some(header_block.clone());
+                self.current_insts = Vec::new();
                 let cond = self.emit_expr(condition)?;
-                let parent_block = Block {
-                    id: parent_id.clone(),
+                let header_block_obj = Block {
+                    id: header_block.clone(),
                     insts: std::mem::take(&mut self.current_insts),
                     terminator: Some(Terminator::JumpIf {
                         cond,
@@ -454,51 +471,95 @@ impl MirBuilder {
                         else_target: exit_block.clone(),
                     }),
                 };
+                self.blocks.insert(header_block.clone(), header_block_obj);
+
+                // Parent block ends with Jump( header ): the header performs
+                // the condition check on every entry, including the first.
+                let parent_block = Block {
+                    id: parent_id.clone(),
+                    insts: std::mem::take(&mut self.current_insts),
+                    terminator: Some(Terminator::Jump {
+                        target: header_block.clone(),
+                    }),
+                };
                 self.blocks.insert(parent_id.clone(), parent_block);
 
-                // Body block: run statements.
+                // ---- Body block ----
                 self.current_block = Some(body_block.clone());
                 self.current_insts = Vec::new();
                 for s in body {
                     self.emit_stmt(s)?;
                 }
+                let post_vars = self.vars.clone();
 
-                // Terminate the open body block so control reaches the
-                // re-check block. A `break`/`continue` already finalized the
-                // body (or left current_block on exit/recheck); a structured
-                // statement such as `if` may have moved current_block to a
-                // merge block, which we also route to the re-check.
-                if let Some(ref current) = self.current_block {
-                    if current == &body_block
-                        || (current != &exit_block && current != &recheck_block)
-                    {
-                        self.finalize_block(Terminator::Jump {
-                            target: recheck_block.clone(),
-                        });
-                    }
+                // If control-flow constructs (if/break/continue) inside the
+                // body changed current_block away from body_block, insert that
+                // block into self.blocks so all referenced jump targets exist.
+                let current_id = self.current_block.take().unwrap();
+                if current_id != body_block
+                    && current_id != exit_block
+                    && current_id != header_block
+                    && !self.blocks.contains_key(&current_id)
+                {
+                    let block = Block {
+                        id: current_id.clone(),
+                        insts: std::mem::take(&mut self.current_insts),
+                        terminator: Some(Terminator::Jump {
+                            target: header_block.clone(),
+                        }),
+                    };
+                    self.blocks.insert(current_id.clone(), block);
                 }
 
-                // Re-check block: JumpIf(cond) -> body / exit.
-                self.current_block = Some(recheck_block.clone());
-                self.current_insts = Vec::new();
-                let cond = self.emit_expr(condition)?;
-                let recheck_obj = Block {
-                    id: recheck_block.clone(),
-                    insts: std::mem::take(&mut self.current_insts),
-                    terminator: Some(Terminator::JumpIf {
-                        cond,
-                        then_target: body_block.clone(),
-                        else_target: exit_block.clone(),
-                    }),
-                };
-                self.blocks.insert(recheck_block.clone(), recheck_obj);
+                // Body jumps back to the header to re-check the condition.
+                // Only insert body_block if it hasn't been finalized already
+                // (e.g. by break/continue at the top level of the body).
+                if !self.blocks.contains_key(&body_block) {
+                    let body_block_obj = Block {
+                        id: body_block.clone(),
+                        insts: std::mem::take(&mut self.current_insts),
+                        terminator: Some(Terminator::Jump {
+                            target: header_block.clone(),
+                        }),
+                    };
+                    self.blocks.insert(body_block.clone(), body_block_obj);
+                }
 
-                // Pop the loop targets now that the body is fully lowered.
-                self.loop_stack.pop();
+                // Insert the phi instructions at the start of the header block,
+                // merging the pre-loop value (from the parent edge) with the
+                // back-edge value produced by the body (from the body edge).
+                let header_block_obj = self.blocks.get_mut(&header_block).unwrap();
+                for (name, phi_dst, pre_reg) in &phi_specs {
+                    let back_edge_src = post_vars.get(name).unwrap();
+                    header_block_obj.insts.insert(0, Inst::Phi {
+                        dst: phi_dst.clone(),
+                        sources: vec![
+                            (pre_reg.clone(), parent_id.clone()),
+                            (back_edge_src.clone(), body_block.clone()),
+                        ],
+                    });
+                }
 
                 // Continue in exit block.
                 self.current_block = Some(exit_block);
                 self.current_insts = Vec::new();
+
+                // After the loop, each loop-carried variable holds the value
+                // computed by the last iteration (a persistent register), so
+                // reads after the loop resolve correctly.
+                for (name, phi_dst, pre_reg) in &phi_specs {
+                    let post_reg = post_vars.get(name);
+                    match post_reg {
+                        Some(_) if post_reg.map(|p| p != pre_reg).unwrap_or(false) => {
+                            self.vars.insert(name.clone(), phi_dst.clone());
+                        }
+                        _ => {
+                            // Not reassigned in the body: keep the pre-loop
+                            // binding.
+                            self.vars.insert(name.clone(), pre_reg.clone());
+                        }
+                    }
+                }
             }
             Stmt::Break => {
                 let (_continue_target, exit_block) = self
@@ -601,6 +662,12 @@ impl MirBuilder {
                 let merge_block = format!("merge{}", self.block_ids);
                 self.block_ids += 1;
 
+                // Snapshot variable bindings before the branches so each
+                // branch starts from the same pre-if state and we can build
+                // SSA phi nodes at the merge block for variables bound
+                // differently on the then/else paths.
+                let vars_pre_if = self.vars.clone();
+
                 // Current block ends with JumpIf -> then/else.
                 let parent_id = self.current_block.take().unwrap();
                 let parent_block = Block {
@@ -617,40 +684,79 @@ impl MirBuilder {
                 // Emit then block -> jump to merge.
                 self.current_block = Some(then_block.clone());
                 self.current_insts = Vec::new();
+                self.vars = vars_pre_if.clone();
                 for s in then_branch {
                     self.emit_stmt(s)?;
                 }
-                let cur_then = self.current_block.take().unwrap_or(then_block);
-                let then_block_obj = Block {
-                    id: cur_then.clone(),
-                    insts: std::mem::take(&mut self.current_insts),
-                    terminator: Some(Terminator::Jump {
-                        target: merge_block.clone(),
-                    }),
-                };
-                self.blocks.insert(cur_then, then_block_obj);
+                let vars_then = self.vars.clone();
+                let cur_then = self.current_block.take().unwrap_or(then_block.clone());
+                // Only add a Jump-to-merge terminator if the then block wasn't
+                // already finalized (e.g. by break/continue inside the branch).
+                if cur_then == then_block {
+                    let then_block_obj = Block {
+                        id: cur_then.clone(),
+                        insts: std::mem::take(&mut self.current_insts),
+                        terminator: Some(Terminator::Jump {
+                            target: merge_block.clone(),
+                        }),
+                    };
+                    self.blocks.insert(cur_then.clone(), then_block_obj);
+                }
 
                 // Emit else block -> jump to merge.
                 self.current_block = Some(else_block.clone());
                 self.current_insts = Vec::new();
+                self.vars = vars_pre_if.clone();
                 if let Some(stmts) = else_branch {
                     for s in stmts {
                         self.emit_stmt(s)?;
                     }
                 }
-                let cur_else = self.current_block.take().unwrap_or(else_block);
-                let else_block_obj = Block {
-                    id: cur_else.clone(),
-                    insts: std::mem::take(&mut self.current_insts),
-                    terminator: Some(Terminator::Jump {
-                        target: merge_block.clone(),
-                    }),
-                };
-                self.blocks.insert(cur_else, else_block_obj);
+                let vars_else = self.vars.clone();
+                let cur_else = self.current_block.take().unwrap_or(else_block.clone());
+                // Only add a Jump-to-merge terminator if the else block wasn't
+                // already finalized (e.g. by break/continue inside the branch).
+                if cur_else == else_block {
+                    let else_block_obj = Block {
+                        id: cur_else.clone(),
+                        insts: std::mem::take(&mut self.current_insts),
+                        terminator: Some(Terminator::Jump {
+                            target: merge_block.clone(),
+                        }),
+                    };
+                    self.blocks.insert(cur_else.clone(), else_block_obj);
+                }
 
                 // Continue in merge block.
-                self.current_block = Some(merge_block);
+                self.current_block = Some(merge_block.clone());
                 self.current_insts = Vec::new();
+                // Build SSA phi nodes at the merge block for every variable
+                // bound to different registers on the then and else paths.
+                // Each phi merges the incoming values so codegen can lower
+                // via Cranelift block parameters.
+                for (name, pre_reg) in &vars_pre_if {
+                    let v_then = vars_then.get(name);
+                    let v_else = vars_else.get(name);
+                    match (v_then, v_else) {
+                        (Some(t), Some(e)) if t != e => {
+                            let phi_dst = self.next_reg();
+                            self.current_insts.push(Inst::Phi {
+                                dst: phi_dst.clone(),
+                                sources: vec![
+                                    (t.clone(), cur_then.clone()),
+                                    (e.clone(), cur_else.clone()),
+                                ],
+                            });
+                            self.vars.insert(name.clone(), phi_dst);
+                        }
+                        _ => {
+                            // Variable not re-defined differently on both
+                            // paths: keep the pre-if binding (conservative;
+                            // use-before-def is a source-level error).
+                            self.vars.insert(name.clone(), pre_reg.clone());
+                        }
+                    }
+                }
             }
         }
         Ok(())
@@ -2029,3 +2135,4 @@ mod tests {
         );
     }
 }
+
