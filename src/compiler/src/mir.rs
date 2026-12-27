@@ -693,9 +693,10 @@ impl MirBuilder {
                 }
                 let vars_then = self.vars.clone();
                 let cur_then = self.current_block.take().unwrap_or(then_block.clone());
-                // Only add a Jump-to-merge terminator if the then block wasn't
-                // already finalized (e.g. by break/continue inside the branch).
-                if cur_then == then_block {
+                // Finalize whatever block the branch ended in (a nested if
+                // leaves its own merge block current) with a Jump to merge.
+                // Skip blocks already finalized (return/break/continue).
+                if !self.blocks.contains_key(&cur_then) {
                     let then_block_obj = Block {
                         id: cur_then.clone(),
                         insts: std::mem::take(&mut self.current_insts),
@@ -704,6 +705,8 @@ impl MirBuilder {
                         }),
                     };
                     self.blocks.insert(cur_then.clone(), then_block_obj);
+                } else {
+                    self.current_insts.clear();
                 }
 
                 // Emit else block -> jump to merge.
@@ -717,9 +720,7 @@ impl MirBuilder {
                 }
                 let vars_else = self.vars.clone();
                 let cur_else = self.current_block.take().unwrap_or(else_block.clone());
-                // Only add a Jump-to-merge terminator if the else block wasn't
-                // already finalized (e.g. by break/continue inside the branch).
-                if cur_else == else_block {
+                if !self.blocks.contains_key(&cur_else) {
                     let else_block_obj = Block {
                         id: cur_else.clone(),
                         insts: std::mem::take(&mut self.current_insts),
@@ -728,6 +729,8 @@ impl MirBuilder {
                         }),
                     };
                     self.blocks.insert(cur_else.clone(), else_block_obj);
+                } else {
+                    self.current_insts.clear();
                 }
 
                 // Continue in merge block.

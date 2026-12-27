@@ -67,3 +67,6 @@ jobs:
           if ($h1 -ne $h2) { Write-Error "Non-deterministic build: $h1 != $h2"; exit 1 }
           Write-Host "Reproducible build verified: $h1"
         working-directory: src/compiler
+
+      - name: Run validation suite
+        run: ./scripts/run_validation.ps1

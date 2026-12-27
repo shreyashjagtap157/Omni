@@ -368,6 +368,22 @@ fn test_differential_recursion_fact() {
 }
 
 #[test]
+fn test_differential_nested_if_else() {
+    assert_compiler_matches_interpreter(
+        "let x = 2;\n\
+         if x == 1 {\n\
+             print(10);\n\
+         } else {\n\
+             if x == 2 {\n\
+                 print(20);\n\
+             } else {\n\
+                 print(30);\n\
+             }\n\
+         }",
+    );
+}
+
+#[test]
 fn test_differential_comparisons() {
     assert_compiler_matches_interpreter("print(5 == 5);");
     assert_compiler_matches_interpreter("print(5 != 6);");

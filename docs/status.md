@@ -7,7 +7,7 @@
 ## Milestone Status
 
 - **Project Genesis:** Accepted (repository and governance baseline established).
-- **Stage A (Working Core):** **In progress** (core compiler, `src/interpret.py`, and `conformance.rs`/`e2e.rs`/`stage_a_exhaustive.rs`/`stage_a_usefulness.rs` pass; interpreter now supports `if`/`else`/`while`/`break`/`continue`, assignment, and `<=`/`>=`; open defects: cross-block `while`/`for` loop variables and recursive `if`-return in `codegen.rs`, nested `if`/`else` MIR merge target `01_08_branching`; `cargo-fuzz` not run on Windows MSVC). See [stage-a-verification.md](evidence/stage-a-verification.md).
+- **Stage A (Working Core):** **In progress** (core compiler, `src/interpret.py`, and `conformance.rs`/`e2e.rs`/`stage_a_exhaustive.rs`/`stage_a_usefulness.rs` pass; interpreter now supports `if`/`else`/`while`/`break`/`continue`, assignment, and `<=`/`>=`; open defects: cross-block `while`/`for` loop variables and recursive `if`-return in `codegen.rs`; `cargo-fuzz` not run on Windows MSVC; validation suite 8/8 PASS). See [stage-a-verification.md](evidence/stage-a-verification.md).
 - **Stage B (Production Platform):** **In progress** (foundation/tooling implemented and `stage_b_exhaustive`/`stage_b_fuzz` pass; pending formal Production Release Profile review and owner acceptance). See [stage-b-release-record.md](evidence/stage-b-release-record.md).
 - **License:** MIT (`LICENSE` at repository root; owner-confirmed).
 - **Goal v2.3.0 Decisions:** §2.2 model choices (ownership/borrowing, threads and channels, result types, nominal typing with explicit inference) confirmed; §9.4 specification-defect paragraph retained in §9.4.
