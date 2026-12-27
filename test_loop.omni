@@ -1,0 +1,7 @@
+let i = 0;
+let sum = 0;
+while i < 5 {
+    let sum = sum + i;
+    let i = i + 1;
+}
+print(sum);

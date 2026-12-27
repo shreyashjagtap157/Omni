@@ -1,0 +1,115 @@
+warning: profiles for the non root package will be ignored, specify profiles at the workspace root:
+package:   C:\Users\siddh\Downloads\ABC\Omni\src\compiler\Cargo.toml
+workspace: C:\Users\siddh\Downloads\ABC\Omni\Cargo.toml
+   Compiling omni-compiler v0.1.0-alpha (C:\Users\siddh\Downloads\ABC\Omni\src\compiler)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 22.45s
+     Running unittests src\lib.rs (target\debug\build\omni-compiler/39d4d4737976ecb8\out\omni_compiler-39d4d4737976ecb8.exe)
+
+running 28 tests
+test dwarf::tests::test_build_debug_sections_well_formed ... ok
+test lir::tests::test_lower_simple_module ... ok
+test mir::tests::test_common_subexpression_elimination ... ok
+test mir::tests::test_constant_folding_add ... ok
+test mir::tests::test_copy_propagation ... ok
+test mir::tests::test_dead_code_elimination ... ok
+test dwarf::tests::test_emit_sections_present_in_object ... ok
+test parser::tests::test_parse_simple_expression ... ok
+test parser::tests::test_parse_let ... ok
+test profiling::tests::test_fnv1a_is_deterministic ... ok
+test profiling::tests::test_instrument_adds_call_per_block ... ok
+test tests::test_format_source_preserves_all_exprs ... ok
+test package::tests::test_version_satisfies ... ok
+test tests::test_compile_library_api_host ... ok
+test codegen::tests::test_emit_const_module ... ok
+test tests::test_compile_library_api_rejects_type_error ... ok
+test tests::test_compile_library_api_no_export ... ok
+test tests::test_lexer_identifiers ... ok
+test package::tests::test_load_and_resolve_local_deps ... ok
+test package::tests::test_cache_dir_and_artifact_path ... ok
+test tests::test_type_checker_checks_return_expr ... ok
+test tests::test_lexer_keywords ... ok
+test tests::test_lexer_numbers ... ok
+test tests::test_type_checker ... ok
+test package::tests::test_path_traversal_rejected ... ok
+test package::tests::test_resolve_transitive_dependency_first_order ... ok
+test package::tests::test_resolve_registry_dependency ... ok
+test package::tests::test_generate_and_verify_lockfile ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src\main.rs (target\debug\build\omni-compiler/2b47e8e33c654929\out\omni_compile-2b47e8e33c654929.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\omni-doc.rs (target\debug\build\omni-compiler/9bc61180a6a2d4b6\out\omni_doc-9bc61180a6a2d4b6.exe)
+
+running 1 test
+test tests::test_extracts_doc_comments ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\omni-fmt.rs (target\debug\build\omni-compiler/92b2b127966a1b31\out\omni_fmt-92b2b127966a1b31.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\omni-lint.rs (target\debug\build\omni-compiler/33398f245b4ec91c\out\omni_lint-33398f245b4ec91c.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\omni-lsp.rs (target\debug\build\omni-compiler/096c2b9ef86ba7d8\out\omni_lsp-096c2b9ef86ba7d8.exe)
+
+running 2 tests
+test tests::test_word_at_position_and_definition_lookup ... ok
+test tests::test_collect_symbols_and_diagnostics ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\omni-test.rs (target\debug\build\omni-compiler/0cef4fa31d59950b\out\omni_test-0cef4fa31d59950b.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\conformance.rs (target\debug\build\omni-compiler/1449cbd47bf7a37a\out\conformance-1449cbd47bf7a37a.exe)
+
+running 34 tests
+test test_cross_compile_host_target ... ok
+test test_arithmetic_mul ... ok
+test test_arithmetic_sub ... ok
+test test_arithmetic_div ... ok
+test test_arithmetic_add ... ok
+test test_comparison_gt ... ok
+test test_comparison_lt ... ok
+test test_comparison_eq ... ok
+test test_abs ... ok
+test test_int ... ok
+test test_float ... ok
+test test_len ... ok
+test test_bool ... ok
+test test_max ... ok
+test test_mod_isolated_scope ... ok
+test test_min ... ok
+test test_mod_nested ... ok
+test test_not_false ... ok
+test test_mod_use_basic ... ok
+test test_not_true ... ok
+test test_print ... ok
+test test_differential_builtins_non_literal ... ok
+test test_differential_arithmetic ... ok
+test test_str ... ok
+test test_package_manager_wiring ... ok
+test test_type ... ok
+test test_variable_binding ... ok
+test test_differential_comparisons ... ok
+test test_variable_shadowing ... ok
+test test_differential_fn ... ok
+test test_differential_print ... ok
+test test_differential_builtins ... ok
+test test_differential_len_type_str ... ok
+test test_differential_recursion_fact has been running for over 60 seconds

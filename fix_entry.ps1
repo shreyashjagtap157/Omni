@@ -1,0 +1,5 @@
+$path = "C:\Users\siddh\Downloads\ABC\Omni\src\compiler\src\codegen.rs"
+$text = [System.IO.File]::ReadAllText($path)
+$old = "        for bid in blocks.keys() {\r\n            let mut regs: Vec<usize> =\r\n                early_reads.get(bid).cloned().unwrap_or_default().into_iter().collect();"
+$new = "        for bid in blocks.keys() {\r\n            // The entry block has no predecessors, so it receives no\r\n            // edge-passed block parameters: its live-in values are the\r\n            // function parameters, bound separately via\r\n            // append_block_params_for_function_params above.\r\n            if bid == entry {\r\n                block_param_regs.insert(bid.clone(), Vec::new());\r\n                continue;\r\n            }\r\n            let mut regs: Vec<usize> =\r\n                early_reads.get(bid).cloned().unwrap_or_default().into_iter().collect();"
+if ($text.Contains($old)) { $text = $text.Replace($old, $new); [System.IO.File]::WriteAllText($path, $text); "REPLACED" } else { "OLD_NOT_FOUND" }
