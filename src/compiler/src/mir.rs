@@ -115,6 +115,18 @@ pub enum Inst {
         rhs: Value,
     },
 
+    // Logical
+    And {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
+    Or {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
+
     // Unary
     Neg {
         dst: Value,
@@ -582,6 +594,10 @@ impl MirBuilder {
                         }
                     }
                 }
+                // Bindings introduced inside the loop body are block-local:
+                // drop them so later control flow never treats a body-only
+                // register as pre-existing / loop-carried.
+                self.vars.retain(|k, _| vars_pre_loop.contains_key(k));
             }
             Stmt::Break => {
                 let (_continue_target, exit_block) = self
@@ -787,6 +803,8 @@ impl MirBuilder {
                         }
                     }
                 }
+                // Branch-local bindings do not escape the if statement.
+                self.vars.retain(|k, _| vars_pre_if.contains_key(k));
             }
         }
         Ok(())
@@ -967,6 +985,20 @@ impl MirBuilder {
                             rhs,
                         });
                     }
+                    Token::LogicalAnd => {
+                        self.current_insts.push(Inst::And {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
+                    }
+                    Token::LogicalOr => {
+                        self.current_insts.push(Inst::Or {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
+                    }
                     _ => {}
                 }
                 Ok(dst)
@@ -987,6 +1019,7 @@ impl MirBuilder {
                         "arr_new" => Some("omni_arr_new"),
                         "arr_push" => Some("omni_arr_push"),
                         "arr_get" => Some("omni_arr_get"),
+                        "str_join" => Some("omni_str_join"),
                         "file_write" => Some("omni_file_write"),
                         "file_read" => Some("omni_file_read"),
                         "str_concat" => Some("omni_str_concat"),
@@ -1036,7 +1069,9 @@ impl MirBuilder {
                         return Ok(dst);
                     }
                 }
-                Err("User-defined function calls are not supported".to_string())
+                Err(format!(
+                    "User-defined function calls are not supported: {callee:?}"
+                ))
             }
             Expr::Array(elems) => {
                 let arr = self.next_reg();
@@ -1557,6 +1592,14 @@ where
             replace_value(lhs, lookup, changed);
             replace_value(rhs, lookup, changed);
         }
+        Inst::And { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
+        Inst::Or { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
         Inst::Neg { src, .. } => {
             replace_value(src, lookup, changed);
         }
@@ -1738,6 +1781,14 @@ fn replace_register_in_inst(inst: &mut Inst, from: usize, to: usize) {
             replace_register_value(lhs, from, to);
             replace_register_value(rhs, from, to);
         }
+        Inst::And { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
+        Inst::Or { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
         Inst::Neg { src, .. } => {
             replace_register_value(src, from, to);
         }
@@ -1869,7 +1920,9 @@ fn read_values(inst: &Inst, used: &mut HashSet<usize>) {
         | Inst::Lt { lhs, rhs, .. }
         | Inst::Le { lhs, rhs, .. }
         | Inst::Gt { lhs, rhs, .. }
-        | Inst::Ge { lhs, rhs, .. } => {
+        | Inst::Ge { lhs, rhs, .. }
+        | Inst::And { lhs, rhs, .. }
+        | Inst::Or { lhs, rhs, .. } => {
             mark(lhs, used);
             mark(rhs, used);
         }
@@ -1953,6 +2006,8 @@ fn dst_of(inst: &Inst) -> Option<Value> {
         | Inst::Le { dst, .. }
         | Inst::Gt { dst, .. }
         | Inst::Ge { dst, .. }
+        | Inst::And { dst, .. }
+        | Inst::Or { dst, .. }
         | Inst::Neg { dst, .. }
         | Inst::Not { dst, .. }
         | Inst::Load { dst, .. }

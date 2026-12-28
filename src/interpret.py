@@ -49,6 +49,12 @@ class TokenKind(Enum):
     SLASH = auto()
     PERCENT = auto()
 
+    # Logical operators
+    AND = auto()   # &&
+    OR = auto()    # ||
+    AMPERSAND = auto()
+    PIPE = auto()
+
     # Literals
     IDENTIFIER = auto()
     STRING = auto()
@@ -220,6 +226,16 @@ class Lexer:
                 self.add_token(TokenKind.NOT_EQUAL)
             else:
                 self.add_token(TokenKind.BANG)
+        elif c == '&':
+            if self.match('&'):
+                self.add_token(TokenKind.AND)
+            else:
+                self.add_token(TokenKind.AMPERSAND)
+        elif c == '|':
+            if self.match('|'):
+                self.add_token(TokenKind.OR)
+            else:
+                self.add_token(TokenKind.PIPE)
         elif c == '<':
             if self.match('='):
                 self.add_token(TokenKind.LESS_EQUAL)
@@ -650,9 +666,29 @@ class Parser:
         return self.expression()
 
     def expression(self) -> Expr:
-        expr = self.equality()
+        expr = self.logical_or()
         if isinstance(expr, Variable) and self.match(TokenKind.ASSIGN):
             return Assign(name=expr.name, value=self.expression())
+        return expr
+
+    def logical_or(self) -> Expr:
+        expr = self.logical_and()
+
+        while self.match(TokenKind.OR):
+            operator = self.previous()
+            right = self.logical_and()
+            expr = Binary(expr, operator, right)
+
+        return expr
+
+    def logical_and(self) -> Expr:
+        expr = self.equality()
+
+        while self.match(TokenKind.AND):
+            operator = self.previous()
+            right = self.equality()
+            expr = Binary(expr, operator, right)
+
         return expr
 
     def equality(self) -> Expr:
@@ -812,6 +848,11 @@ class StringValue(Value):
 class NilValue(Value):
     def equals(self, other: Value) -> bool:
         return isinstance(other, NilValue)
+
+
+class ArrayValue(Value):
+    def __init__(self) -> None:
+        self.items: list[Value] = []
 
 
 class Environment:
@@ -1111,6 +1152,31 @@ class Interpreter:
                 return left if left.value > right.value else right
             raise Exception(f"max requires two numbers or two strings")
 
+        if name == "arr_new":
+            return ArrayValue()
+
+        if name == "arr_push":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 2 or not isinstance(args[0], ArrayValue):
+                raise Exception("arr_push expects (array, value)")
+            args[0].items.append(args[1])
+            return NumberValue(float(len(args[0].items)))
+
+        if name == "arr_get":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 2 or not isinstance(args[0], ArrayValue) or not isinstance(args[1], NumberValue):
+                raise Exception("arr_get expects (array, index)")
+            idx = int(args[1].value)
+            if 0 <= idx < len(args[0].items):
+                return args[0].items[idx]
+            return NilValue()
+
+        if name == "str_join":
+            args = [self.evaluate(a) for a in call.arguments]
+            if len(args) != 2 or not isinstance(args[0], ArrayValue):
+                raise Exception("str_join expects (array, string)")
+            return StringValue(self._stringify(args[1]).join(self._stringify(x) for x in args[0].items))
+
         if name in self.functions:
             fn = self.functions[name]
             args = [self.evaluate(a) for a in call.arguments]
@@ -1206,6 +1272,12 @@ class Interpreter:
         elif op.kind == TokenKind.GREATER_EQUAL:
             if isinstance(left, NumberValue) and isinstance(right, NumberValue):
                 return BoolValue(left.value >= right.value)
+
+        elif op.kind == TokenKind.AND:
+            return BoolValue(self._is_truthy(left) and self._is_truthy(right))
+
+        elif op.kind == TokenKind.OR:
+            return BoolValue(self._is_truthy(left) or self._is_truthy(right))
 
         raise Exception(f"Invalid binary operation: {op.lexeme}")
 

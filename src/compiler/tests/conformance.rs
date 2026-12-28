@@ -188,6 +188,66 @@ fn test_not_false() {
     assert_eq!(run_interpreter("! false"), "true");
 }
 
+// Test logical AND/OR against the reference interpreter.
+#[test]
+fn test_logical_and_true() {
+    assert_eq!(run_interpreter("true && true"), "true");
+}
+
+#[test]
+fn test_logical_and_false() {
+    assert_eq!(run_interpreter("true && false"), "false");
+}
+
+#[test]
+fn test_logical_and_false_short() {
+    assert_eq!(run_interpreter("false && true"), "false");
+}
+
+#[test]
+fn test_logical_or_true() {
+    assert_eq!(run_interpreter("true || false"), "true");
+}
+
+#[test]
+fn test_logical_or_false() {
+    assert_eq!(run_interpreter("false || false"), "false");
+}
+
+#[test]
+fn test_logical_or_true_short() {
+    assert_eq!(run_interpreter("true || true"), "true");
+}
+
+// Test logical operators with comparisons.
+#[test]
+fn test_logical_with_comparison() {
+    assert_eq!(run_interpreter("1 < 2 && 3 > 1"), "true");
+    assert_eq!(run_interpreter("1 > 2 && 3 > 1"), "false");
+    assert_eq!(run_interpreter("1 > 2 || 3 > 1"), "true");
+    assert_eq!(run_interpreter("1 > 2 || 3 < 1"), "false");
+}
+
+#[test]
+fn test_differential_logical_and() {
+    assert_compiler_matches_interpreter("print(true && true);");
+    assert_compiler_matches_interpreter("print(true && false);");
+    assert_compiler_matches_interpreter("print(false && true);");
+    assert_compiler_matches_interpreter("print(false && false);");
+    assert_compiler_matches_interpreter("print(1 < 2 && 3 > 1);");
+    assert_compiler_matches_interpreter("print(1 > 2 && 3 > 1);");
+}
+
+#[test]
+fn test_differential_logical_or() {
+    assert_compiler_matches_interpreter("print(true || true);");
+    assert_compiler_matches_interpreter("print(true || false);");
+    assert_compiler_matches_interpreter("print(false || true);");
+    assert_compiler_matches_interpreter("print(false || false);");
+    assert_compiler_matches_interpreter("print(1 > 2 || 3 > 1);");
+    assert_compiler_matches_interpreter("print(1 > 2 || 3 < 1);");
+}
+
 // Test variable binding semantics against the reference interpreter.
 #[test]
 fn test_print() {
@@ -444,6 +504,13 @@ fn test_mod_nested() {
 fn test_mod_isolated_scope() {
     // Items inside a module do not leak into the enclosing scope.
     assert_eq!(run_interpreter(r#"mod m { let hidden = 1; } 7"#), "7.0");
+}
+
+#[test]
+fn test_array_str_join() {
+    assert_compiler_matches_interpreter(
+        r#"let a = arr_new(); let p = arr_push(a, "x"); let q = arr_push(a, "y"); print(str_join(a, ","));"#,
+    );
 }
 
 /// Cross-compilation (Stage C): `--target <triple>` compiles to a valid object

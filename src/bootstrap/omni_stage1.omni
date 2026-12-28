@@ -1,218 +1,715 @@
 // Omni Stage 1 Self-Hosted Compiler (Omni-in-Omni)
-// Step 5: Recursive lexer with multi-character identifier/keyword recognition.
-// All str_contains calls are inlined (user-defined functions typed as Nil/Unknown
-// by the type checker and cannot be used in if conditions).
-// Each token line: TYPE\tVALUE\tLINE\tCOL
+// Iterative lexer + recursive-descent parser.
+// Token line format: TYPE\tVALUE\tLINE\tCOL
+
+fn emit_tok(ttype, value, line, col) {
+    let t = str_concat(ttype, "\t");
+    let v = str_concat(t, str_concat(value, "\t"));
+    let l = str_concat(v, str_concat(str(line), "\t"));
+    let c = str_concat(l, str_concat(str(col), "\n"));
+    return c;
+}
 
 fn lex_char(src, i, line, col, out) {
     let n = len(src);
-    if i >= n {
-        let out = str_concat(out, str_concat("EOF", str_concat("\t", str_concat("", str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-        return out;
-    }
-    let ch = str_slice(src, i, i + 1);
-
-    // Whitespace
-    let ws_check = str_contains(" \t\r\n", ch);
-    if ws_check {
-        let nl_check = str_contains("\n", ch);
-        if nl_check {
-            return lex_char(src, i + 1, line + 1, 1, out);
+    while i < n {
+        let ch = str_slice(src, i, i + 1.0);
+        let ws_check = str_contains(" \t\r\n", ch);
+        if ws_check {
+            if str_contains("\n", ch) {
+                let line = line + 1.0;
+                let col = 1.0;
+            } else {
+                let col = col + 1.0;
+            }
+            let i = i + 1.0;
         } else {
-            return lex_char(src, i + 1, line, col + 1, out);
+            let two = str_slice(src, i, i + 2.0);
+            let lc_check = str_contains("//", two);
+            if lc_check {
+                let skipping = 1.0;
+                while i < n && skipping == 1.0 {
+                    let c = str_slice(src, i, i + 1.0);
+                    if str_contains("\n", c) {
+                        let line = line + 1.0;
+                        let col = 1.0;
+                        let skipping = 0.0;
+                    } else {
+                        let col = col + 1.0;
+                    }
+                    let i = i + 1.0;
+                }
+            } else {
+                let bc_check = str_contains("/*", two);
+                if bc_check {
+                    let i = i + 2.0;
+                    let col = col + 2.0;
+                    let in_bc = 1.0;
+                    while i < n && in_bc == 1.0 {
+                        let pair = str_slice(src, i, i + 2.0);
+                        if str_contains("*/", pair) {
+                            let i = i + 2.0;
+                            let col = col + 2.0;
+                            let in_bc = 0.0;
+                        } else {
+                            let c = str_slice(src, i, i + 1.0);
+                            if str_contains("\n", c) {
+                                let line = line + 1.0;
+                                let col = 1.0;
+                            } else {
+                                let col = col + 1.0;
+                            }
+                            let i = i + 1.0;
+                        }
+                    }
+                } else {
+                    let alpha_check = str_contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", ch);
+                    if alpha_check {
+                        let start_col = col;
+                        let word = "";
+                        let reading = 1.0;
+                        while i < n && reading == 1.0 {
+                            let c = str_slice(src, i, i + 1.0);
+                            let a = str_contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", c);
+                            let d = str_contains("0123456789", c);
+                            if a || d {
+                                let word = str_concat(word, c);
+                                let col = col + 1.0;
+                                let i = i + 1.0;
+                            } else {
+                                let reading = 0.0;
+                            }
+                        }
+                        let wrapped = str_concat(",", str_concat(word, ","));
+                        let is_kw = str_contains(",fn,let,mut,if,else,while,for,in,match,struct,enum,true,false,return,use,pub,mod,as,where,impl,trait,unsafe,super,dyn,Type,const,break,continue,", wrapped);
+                        if is_kw {
+                            let pushed = arr_push(out, emit_tok("KEYWORD", word, line, start_col));
+                        } else {
+                            let pushed = arr_push(out, emit_tok("IDENT", word, line, start_col));
+                        }
+                    } else {
+                        let digit_check = str_contains("0123456789", ch);
+                        if digit_check {
+                            let start_col = col;
+                            let num = "";
+                            let reading = 1.0;
+                            while i < n && reading == 1.0 {
+                                let c = str_slice(src, i, i + 1.0);
+                                if str_contains("0123456789", c) {
+                                    let num = str_concat(num, c);
+                                    let col = col + 1.0;
+                                    let i = i + 1.0;
+                                } else {
+                                    let reading = 0.0;
+                                }
+                            }
+                            let is_float = 0.0;
+                            if i < n {
+                                let c = str_slice(src, i, i + 1.0);
+                                if str_contains(".", c) {
+                                    let num = str_concat(num, ".");
+                                    let col = col + 1.0;
+                                    let i = i + 1.0;
+                                    let is_float = 1.0;
+                                    let reading2 = 1.0;
+                                    while i < n && reading2 == 1.0 {
+                                        let c2 = str_slice(src, i, i + 1.0);
+                                        if str_contains("0123456789", c2) {
+                                            let num = str_concat(num, c2);
+                                            let col = col + 1.0;
+                                            let i = i + 1.0;
+                                        } else {
+                                            let reading2 = 0.0;
+                                        }
+                                    }
+                                }
+                            }
+                            if is_float == 1.0 {
+                                let pushed = arr_push(out, emit_tok("FLOAT", num, line, start_col));
+                            } else {
+                                let pushed = arr_push(out, emit_tok("NUMBER", num, line, start_col));
+                            }
+                        } else {
+                            let quote_check = str_contains("\"", ch);
+                            if quote_check {
+                                let start_col = col;
+                                let acc = "";
+                                let i = i + 1.0;
+                                let col = col + 1.0;
+                                let closed = 0.0;
+                                while i < n && closed == 0.0 {
+                                    let c = str_slice(src, i, i + 1.0);
+                                    if str_contains("\"", c) {
+                                        let closed = 1.0;
+                                        let i = i + 1.0;
+                                        let col = col + 1.0;
+                                    } else {
+                                        if str_contains("\\", c) && i + 1.0 < n {
+                                            let acc = str_concat(acc, c);
+                                            let i = i + 1.0;
+                                            let col = col + 1.0;
+                                            let esc = str_slice(src, i, i + 1.0);
+                                            let acc = str_concat(acc, esc);
+                                            let i = i + 1.0;
+                                            let col = col + 1.0;
+                                        } else {
+                                            let acc = str_concat(acc, c);
+                                            if str_contains("\n", c) {
+                                                let line = line + 1.0;
+                                                let col = 1.0;
+                                            } else {
+                                                let col = col + 1.0;
+                                            }
+                                            let i = i + 1.0;
+                                        }
+                                    }
+                                }
+                                let pushed = arr_push(out, emit_tok("STRING", acc, line, start_col));
+                            } else {
+                                let op_check = str_contains(",==,!=,<=,>=,->,=>,+=,-=,*=,/=,&&,||,", str_concat(",", str_concat(two, ",")));
+                                if op_check {
+                                    let pushed = arr_push(out, emit_tok("OP2", two, line, col));
+                                    let i = i + 2.0;
+                                    let col = col + 2.0;
+                                } else {
+                                    let pushed = arr_push(out, emit_tok("OP1", ch, line, col));
+                                    let i = i + 1.0;
+                                    let col = col + 1.0;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let pushed = arr_push(out, emit_tok("EOF", "", line, col));
+    return str_join(out, "");
+}
+
+// Omni Stage 1 Self-Hosted Compiler (Omni-in-Omni)
+// Step 6: Recursive-descent parser with lexer
+// Position encoding: str(pos) + "|" + text; extract_pos parses the prefix.
+
+fn find_char(src, start, target) {
+    let i = start;
+    let n = len(src);
+    while i < n {
+        let ch = str_slice(src, i, i + 1);
+        if str_contains(target, ch) {
+            return i;
+        }
+        let i = i + 1;
+    }
+    return -1.0;
+}
+
+fn token_type_at(tokens, pos) {
+    let tab = find_char(tokens, pos, "\t");
+    return str_slice(tokens, pos, tab);
+}
+
+fn token_value_at(tokens, pos) {
+    let tab1 = find_char(tokens, pos, "\t");
+    let after1 = tab1 + 1.0;
+    let tab2 = find_char(tokens, after1, "\t");
+    return str_slice(tokens, after1, tab2);
+}
+
+fn next_token_pos(tokens, pos) {
+    let nl = find_char(tokens, pos, "\n");
+    return nl + 1.0;
+}
+
+fn is_eof(tokens, pos) {
+    let ttype = token_type_at(tokens, pos);
+    return str_contains(ttype, "EOF");
+}
+
+fn parse_digits(s, i, n, acc) {
+    if i >= n {
+        return acc;
+    }
+    let ch = str_slice(s, i, i + 1);
+    let d = find_char("0123456789", 0, ch);
+    if d == -1.0 {
+        return acc;
+    }
+    return parse_digits(s, i + 1.0, n, acc * 10.0 + d);
+}
+
+fn enc(pos, text) {
+    return str_concat(str(pos), str_concat("|", text));
+}
+
+fn extract_pos(encoded) {
+    let pipe = find_char(encoded, 0, "|");
+    if pipe == -1.0 {
+        return 0.0;
+    }
+    return parse_digits(encoded, 0, pipe, 0.0);
+}
+
+fn extract_args(encoded) {
+    let pipe = find_char(encoded, 0, "|");
+    if pipe == -1.0 {
+        return "";
+    }
+    return str_slice(encoded, pipe + 1.0, len(encoded));
+}
+
+fn parse_primary(tokens, pos, depth) {
+    let ttype = token_type_at(tokens, pos);
+    let tval = token_value_at(tokens, pos);
+    let np = next_token_pos(tokens, pos);
+
+    if str_contains(ttype, "NUMBER") {
+        return enc(np, str_concat("INT(", str_concat(tval, ")")));
+    }
+    if str_contains(ttype, "FLOAT") {
+        return enc(np, str_concat("FLOAT(", str_concat(tval, ")")));
+    }
+    if str_contains(ttype, "STRING") {
+        return enc(np, str_concat("STRING(", str_concat(tval, ")")));
+    }
+    if str_contains(ttype, "IDENT") {
+        let ntype = token_type_at(tokens, np);
+        if str_contains(ntype, "OP1") {
+            let op_val = token_value_at(tokens, np);
+            if str_contains(op_val, "(") {
+                let after_paren = next_token_pos(tokens, np);
+                let call_args = parse_call_args(tokens, after_paren, "", depth + 1.0);
+                let cpos = extract_pos(call_args);
+                let carg_str = extract_args(call_args);
+                let expr = str_concat("CALL(", str_concat(tval, str_concat(",", str_concat(carg_str, ")"))));
+                let cpos2 = next_token_pos(tokens, cpos);
+                return enc(cpos2, expr);
+            }
+        }
+        return enc(np, str_concat("IDENT(", str_concat(tval, ")")));
+    }
+    if str_contains(ttype, "OP1") {
+        if str_contains(tval, "(") {
+            let inner = parse_expression(tokens, np, depth + 1.0);
+            let ipos = extract_pos(inner);
+            let iexpr = extract_args(inner);
+            let ctype = token_type_at(tokens, ipos);
+            if str_contains(ctype, "OP1") {
+                let cval = token_value_at(tokens, ipos);
+                if str_contains(cval, ")") {
+                    let cpos = next_token_pos(tokens, ipos);
+                    return enc(cpos, str_concat("PAREN(", str_concat(iexpr, ")")));
+                }
+            }
+        }
+    }
+    return enc(pos, str_concat("ERROR(", str_concat("unexpected", ")")));
+}
+
+fn parse_call_args(tokens, pos, acc, depth) {
+    let ctype = token_type_at(tokens, pos);
+    if str_contains(ctype, "OP1") {
+        let op_val = token_value_at(tokens, pos);
+        if str_contains(op_val, ")") {
+            // Leave pos on the closing paren; callers advance past it once.
+            return enc(pos, acc);
+        }
+    }
+    let arg = parse_expression(tokens, pos, depth + 1.0);
+    let apos = extract_pos(arg);
+    let atext = extract_args(arg);
+    if len(acc) == 0.0 {
+        return parse_call_args_after_arg(tokens, apos, atext, depth + 1.0);
+    }
+    return parse_call_args_after_arg(tokens, apos, str_concat(acc, str_concat(",", atext)), depth + 1.0);
+}
+
+fn parse_call_args_after_arg(tokens, apos, new_acc, depth) {
+    let ctype2 = token_type_at(tokens, apos);
+    if str_contains(ctype2, "OP1") {
+        let op_val = token_value_at(tokens, apos);
+        if str_contains(op_val, ",") {
+            return parse_call_args(tokens, next_token_pos(tokens, apos), new_acc, depth + 1.0);
+        }
+    }
+    return enc(apos, new_acc);
+}
+
+fn parse_unary(tokens, pos, depth) {
+    if depth > 500.0 {
+        return enc(pos, "ERROR(depth)");
+    }
+    let ttype = token_type_at(tokens, pos);
+    let tval = token_value_at(tokens, pos);
+    if str_contains(ttype, "OP1") {
+        if str_contains(tval, "!") {
+            let np = next_token_pos(tokens, pos);
+            let inner = parse_unary(tokens, np, depth + 1.0);
+            let ipos = extract_pos(inner);
+            let itext = extract_args(inner);
+            return enc(ipos, str_concat("UNARY(!,", str_concat(itext, ")")));
+        }
+        if str_contains(tval, "-") {
+            let np = next_token_pos(tokens, pos);
+            let inner = parse_unary(tokens, np, depth + 1.0);
+            let ipos = extract_pos(inner);
+            let itext = extract_args(inner);
+            return enc(ipos, str_concat("UNARY(-,", str_concat(itext, ")")));
+        }
+    }
+    if str_contains(ttype, "KEYWORD") {
+        if str_contains(tval, "true") {
+            return enc(next_token_pos(tokens, pos), "BOOL(true)");
+        }
+        if str_contains(tval, "false") {
+            return enc(next_token_pos(tokens, pos), "BOOL(false)");
+        }
+    }
+    return parse_primary(tokens, pos, depth + 1.0);
+}
+
+fn op_prec(tokens, pos) {
+    let ttype = token_type_at(tokens, pos);
+    let tval = token_value_at(tokens, pos);
+    if str_contains(ttype, "OP2") {
+        if str_contains(tval, "||") {
+            return 1.0;
+        }
+        if str_contains(tval, "&&") {
+            return 2.0;
+        }
+        if str_contains(tval, "==") {
+            return 3.0;
+        }
+        if str_contains(tval, "!=") {
+            return 3.0;
+        }
+        if str_contains(tval, "<=") {
+            return 4.0;
+        }
+        if str_contains(tval, ">=") {
+            return 4.0;
+        }
+        return 0.0;
+    }
+    if str_contains(ttype, "OP1") {
+        if str_contains(tval, "<") {
+            return 4.0;
+        }
+        if str_contains(tval, ">") {
+            return 4.0;
+        }
+        if str_contains(tval, "+") {
+            return 5.0;
+        }
+        if str_contains(tval, "-") {
+            return 5.0;
+        }
+        if str_contains(tval, "*") {
+            return 6.0;
+        }
+        if str_contains(tval, "/") {
+            return 6.0;
+        }
+        if str_contains(tval, "%") {
+            return 6.0;
+        }
+    }
+    return 0.0;
+}
+
+fn parse_binop(tokens, pos, min_prec, depth) {
+    let left = parse_unary(tokens, pos, depth + 1.0);
+    return parse_binop_loop(tokens, left, min_prec, depth + 1.0);
+}
+
+fn parse_binop_loop(tokens, left, min_prec, depth) {
+    if depth > 500.0 {
+        return left;
+    }
+    let lpos = extract_pos(left);
+    let prec = op_prec(tokens, lpos);
+    if prec == 0.0 {
+        return left;
+    }
+    if prec < min_prec {
+        return left;
+    }
+    let oper = token_value_at(tokens, lpos);
+    let np = next_token_pos(tokens, lpos);
+    let right = parse_binop(tokens, np, prec + 1.0, depth + 1.0);
+    let rpos = extract_pos(right);
+    let ltext = extract_args(left);
+    let rtext = extract_args(right);
+    let bin = str_concat("BINOP(", str_concat(oper, str_concat(",", str_concat(ltext, str_concat(",", str_concat(rtext, ")"))))));
+    return parse_binop_loop(tokens, enc(rpos, bin), min_prec, depth + 1.0);
+}
+
+fn parse_expression(tokens, pos, depth) {
+    if depth > 500.0 {
+        return enc(pos, "ERROR(depth)");
+    }
+    return parse_binop(tokens, pos, 1.0, depth + 1.0);
+}
+
+fn parse_let(tokens, pos, depth) {
+    let name_pos = next_token_pos(tokens, pos);
+    let name = token_value_at(tokens, name_pos);
+    let eq_pos = next_token_pos(tokens, name_pos);
+    let val_start = next_token_pos(tokens, eq_pos);
+    let val = parse_expression(tokens, val_start, depth + 1.0);
+    let vpos = extract_pos(val);
+    let vtext = extract_args(val);
+    let stype = token_type_at(tokens, vpos);
+    if str_contains(stype, "OP1") {
+        let sval = token_value_at(tokens, vpos);
+        if str_contains(sval, ";") {
+            let after = next_token_pos(tokens, vpos);
+            return enc(after, str_concat("LET(", str_concat(name, str_concat(",", str_concat(vtext, ")")))));
+        }
+    }
+    return enc(vpos, "ERROR(expect ;)");
+}
+
+fn parse_while(tokens, pos, depth) {
+    let cond_start = next_token_pos(tokens, pos);
+    let cond = parse_expression(tokens, cond_start, depth + 1.0);
+    let cpos = extract_pos(cond);
+    let ctext = extract_args(cond);
+    let body = parse_block(tokens, cpos);
+    let bpos = extract_pos(body);
+    let btext = extract_args(body);
+    return enc(bpos, str_concat("WHILE(", str_concat(ctext, str_concat(",", str_concat(btext, ")")))));
+}
+
+fn parse_if(tokens, pos, depth) {
+    let cond_start = next_token_pos(tokens, pos);
+    let cond = parse_expression(tokens, cond_start, depth + 1.0);
+    let cpos = extract_pos(cond);
+    let ctext = extract_args(cond);
+    let then_block = parse_block(tokens, cpos);
+    let tpos = extract_pos(then_block);
+    let ttext = extract_args(then_block);
+    let etype = token_type_at(tokens, tpos);
+    if str_contains(etype, "KEYWORD") {
+        let eval = token_value_at(tokens, tpos);
+        if str_contains(eval, "else") {
+            let else_start = next_token_pos(tokens, tpos);
+            let etype2 = token_type_at(tokens, else_start);
+            if str_contains(etype2, "KEYWORD") {
+                let eval2 = token_value_at(tokens, else_start);
+                if str_contains(eval2, "if") {
+                    let else_if = parse_if(tokens, else_start, depth + 1.0);
+                    let epos = extract_pos(else_if);
+                    let etext = extract_args(else_if);
+                    let inner = str_concat(ctext, str_concat(",", str_concat(ttext, str_concat(",", etext))));
+                    return enc(epos, str_concat("IF(", str_concat(inner, ")")));
+                }
+            }
+            let else_block = parse_block(tokens, else_start);
+            let epos = extract_pos(else_block);
+            let etext = extract_args(else_block);
+            let inner = str_concat(ctext, str_concat(",", str_concat(ttext, str_concat(",", etext))));
+            return enc(epos, str_concat("IF(", str_concat(inner, ")")));
+        }
+    }
+    let inner = str_concat(ctext, str_concat(",", ttext));
+    return enc(tpos, str_concat("IF(", str_concat(inner, ")")));
+}
+
+fn parse_statement(tokens, pos, depth) {
+    if depth > 500.0 {
+        return enc(pos, "ERROR(depth)");
+    }
+    let ttype = token_type_at(tokens, pos);
+
+    if str_contains(ttype, "KEYWORD") {
+        let tval = token_value_at(tokens, pos);
+        if str_contains(tval, "return") {
+            let np = next_token_pos(tokens, pos);
+            let expr = parse_expression(tokens, np, depth + 1.0);
+            let epos = extract_pos(expr);
+            let etext = extract_args(expr);
+            let ctype = token_type_at(tokens, epos);
+            if str_contains(ctype, "OP1") {
+                let cval = token_value_at(tokens, epos);
+                if str_contains(cval, ";") {
+                    let cpos = next_token_pos(tokens, epos);
+                    return enc(cpos, str_concat("RETURN(", str_concat(etext, ")")));
+                }
+            }
+            return enc(epos, "ERROR(expect ;)");
+        }
+        if str_contains(tval, "let") {
+            return parse_let(tokens, pos, depth + 1.0);
+        }
+        if str_contains(tval, "while") {
+            return parse_while(tokens, pos, depth + 1.0);
+        }
+        if str_contains(tval, "if") {
+            return parse_if(tokens, pos, depth + 1.0);
         }
     }
 
-    // Line comment: skip to end of line
-    let two = str_slice(src, i, i + 2);
-    let lc_check = str_contains("//", two);
-    if lc_check {
-        return lex_skip_lc(src, i + 1, line, col + 1, out);
-    }
-
-    // Block comment
-    let bc_check = str_contains("/*", two);
-    if bc_check {
-        return lex_skip_bc(src, i + 2, line, col + 2, out);
-    }
-
-    // Identifier or keyword: read full word
-    let alpha_check = str_contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", ch);
-    if alpha_check {
-        return read_word(src, i + 1, ch, line, col + 1, out);
-    }
-
-    // Number (integer or float)
-    let digit_check = str_contains("0123456789", ch);
-    if digit_check {
-        return read_integer(src, i + 1, ch, line, col + 1, out);
-    }
-
-    // String quote
-    let quote_check = str_contains("\"", ch);
-    if quote_check {
-        return lex_string(src, i + 1, line, col + 1, out, "");
-    }
-
-    // Two-char operator
-    let op_check = str_contains(",==,!=,<=,>=,->,=>,+=,-=,*=,/=,", str_concat(",", str_concat(two, ",")));
-    if op_check {
-        let out = str_concat(out, str_concat("OP2", str_concat("\t", str_concat(two, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-        return lex_char(src, i + 2, line, col + 2, out);
-    }
-
-    // Single-char operator/punctuation
-    let out = str_concat(out, str_concat("OP1", str_concat("\t", str_concat(ch, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-    return lex_char(src, i + 1, line, col + 1, out);
-}
-
-// Read an integer starting at position i, with `num` accumulated so far.
-// If a dot follows, delegate to read_float.
-fn read_integer(src, i, num, line, col, out) {
-    let n = len(src);
-    if i >= n {
-        let out = str_concat(out, str_concat("NUMBER", str_concat("\t", str_concat(num, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-        let out = str_concat(out, str_concat("EOF", str_concat("\t", str_concat("", str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-        return out;
-    }
-    let ch = str_slice(src, i, i + 1);
-    let digit_check = str_contains("0123456789", ch);
-    if digit_check {
-        return read_integer(src, i + 1, str_concat(num, ch), line, col + 1, out);
-    }
-    // Check for decimal point
-    if str_contains(".", ch) {
-        return read_float(src, i + 1, str_concat(num, ch), line, col + 1, out);
-    }
-    // Non-digit: emit integer, continue from current position
-    let out = str_concat(out, str_concat("NUMBER", str_concat("\t", str_concat(num, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-    return lex_char(src, i, line, col, out);
-}
-
-// Read a float's fractional digits starting at position i.
-// `num` already includes the integer part and the dot.
-fn read_float(src, i, num, line, col, out) {
-    let n = len(src);
-    if i >= n {
-        let out = str_concat(out, str_concat("FLOAT", str_concat("\t", str_concat(num, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-        let out = str_concat(out, str_concat("EOF", str_concat("\t", str_concat("", str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-        return out;
-    }
-    let ch = str_slice(src, i, i + 1);
-    let digit_check = str_contains("0123456789", ch);
-    if digit_check {
-        return read_float(src, i + 1, str_concat(num, ch), line, col + 1, out);
-    }
-    // Non-digit: emit float, continue from current position
-    let out = str_concat(out, str_concat("FLOAT", str_concat("\t", str_concat(num, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-    return lex_char(src, i, line, col, out);
-}
-
-// Read a full identifier/keyword from position i.
-// `word` accumulates characters. Emits KEYWORD or IDENT, then continues.
-fn read_word(src, i, word, line, col, out) {
-    let n = len(src);
-    if i >= n {
-        // End of input: emit accumulated word then EOF
-        let kw_wrapped = str_concat(",", str_concat(word, ","));
-        let is_kw = str_contains(",fn,let,mut,if,else,while,for,in,match,struct,enum,true,false,return,use,pub,mod,as,where,impl,trait,unsafe,super,dyn,Type,const,break,continue,", kw_wrapped);
-        if is_kw {
-            let out = str_concat(out, str_concat("KEYWORD", str_concat("\t", str_concat(word, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-        } else {
-            let out = str_concat(out, str_concat("IDENT", str_concat("\t", str_concat(word, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
+    let expr = parse_expression(tokens, pos, depth + 1.0);
+    let epos = extract_pos(expr);
+    let etext = extract_args(expr);
+    let ctype = token_type_at(tokens, epos);
+    if str_contains(ctype, "OP1") {
+        let cval = token_value_at(tokens, epos);
+        if str_contains(cval, ";") {
+            let cpos = next_token_pos(tokens, epos);
+            return enc(cpos, str_concat("EXPR(", str_concat(etext, ")")));
         }
-        let out = str_concat(out, str_concat("EOF", str_concat("\t", str_concat("", str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-        return out;
     }
-    let ch = str_slice(src, i, i + 1);
-    let alpha_check = str_contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", ch);
-    if alpha_check {
-        return read_word(src, i + 1, str_concat(word, ch), line, col + 1, out);
-    }
-    let digit_check = str_contains("0123456789", ch);
-    if digit_check {
-        return read_word(src, i + 1, str_concat(word, ch), line, col + 1, out);
-    }
-    // Non-alnum: emit accumulated word, continue from current position
-    let kw_wrapped = str_concat(",", str_concat(word, ","));
-    let is_kw = str_contains(",fn,let,mut,if,else,while,for,in,match,struct,enum,true,false,return,use,pub,mod,as,where,impl,trait,unsafe,super,dyn,Type,const,break,continue,", kw_wrapped);
-    if is_kw {
-        let out = str_concat(out, str_concat("KEYWORD", str_concat("\t", str_concat(word, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-    } else {
-        let out = str_concat(out, str_concat("IDENT", str_concat("\t", str_concat(word, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-    }
-    return lex_char(src, i, line, col, out);
+    return enc(epos, "ERROR(bad stmt)");
 }
 
-// Read a string literal starting at position i (after opening quote).
-// `acc` accumulates the string content.
-fn lex_string(src, i, line, col, out, acc) {
-    let n = len(src);
-    if i >= n {
-        // Unterminated string: emit what we have
-        let out = str_concat(out, str_concat("STRING", str_concat("\t", str_concat(acc, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-        let out = str_concat(out, str_concat("EOF", str_concat("\t", str_concat("", str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-        return out;
-    }
-    let ch = str_slice(src, i, i + 1);
-    let quote_check = str_contains("\"", ch);
-    if quote_check {
-        // Closing quote: emit string token
-        let out = str_concat(out, str_concat("STRING", str_concat("\t", str_concat(acc, str_concat("\t", str_concat(str(line), str_concat("\t", str_concat(str(col), "\n"))))))));
-        return lex_char(src, i + 1, line, col + 1, out);
-    }
-    let nl_check = str_contains("\n", ch);
-    if nl_check {
-        return lex_string(src, i + 1, line + 1, 1, out, str_concat(acc, ch));
+fn parse_block(tokens, pos) {
+    let ctype = token_type_at(tokens, pos);
+    if str_contains(ctype, "OP1") {
+        let op_val = token_value_at(tokens, pos);
+        if !str_contains(op_val, "{") {
+            return enc(pos, str_concat("ERROR(", str_concat("expect {", ")")));
+        }
     } else {
-        return lex_string(src, i + 1, line, col + 1, out, str_concat(acc, ch));
+        return enc(pos, str_concat("ERROR(", str_concat("expect {", ")")));
     }
+    let np = next_token_pos(tokens, pos);
+    return parse_block_stmts(tokens, np, arr_new(), 0.0);
 }
 
-// Skip line comment to end of line
-fn lex_skip_lc(src, i, line, col, out) {
-    let n = len(src);
-    if i >= n {
-        return lex_char(src, i, line, col, out);
+fn parse_block_stmts(tokens, pos, stmts, depth) {
+    if depth > 500.0 {
+        return enc(pos, str_concat("ERROR(", str_concat("depth", ")")));
     }
-    let ch = str_slice(src, i, i + 1);
-    let nl_check = str_contains("\n", ch);
-    if nl_check {
-        return lex_char(src, i, line + 1, 1, out);
-    } else {
-        return lex_skip_lc(src, i + 1, line, col + 1, out);
+    let ctype = token_type_at(tokens, pos);
+    if str_contains(ctype, "OP1") {
+        let op_val = token_value_at(tokens, pos);
+        if str_contains(op_val, "}") {
+            let cpos = next_token_pos(tokens, pos);
+            return enc(cpos, str_concat("BLOCK(", str_concat(str_join(stmts, "\n  "), ")")));
+        }
     }
+    let stmt = parse_statement(tokens, pos, depth + 1.0);
+    let spos = extract_pos(stmt);
+    let stext = extract_args(stmt);
+    if spos == pos {
+        let badt = token_type_at(tokens, pos);
+        let badv = token_value_at(tokens, pos);
+        let err = str_concat("ERROR(stuck ", str_concat(badt, str_concat(":", str_concat(badv, ")"))));
+        let pushed = arr_push(stmts, err);
+        return parse_block_stmts(tokens, next_token_pos(tokens, pos), stmts, depth + 1.0);
+    }
+    let pushed = arr_push(stmts, stext);
+    return parse_block_stmts(tokens, spos, stmts, depth + 1.0);
 }
 
-// Skip block comment
-fn lex_skip_bc(src, i, line, col, out) {
-    let n = len(src);
-    if i >= n - 1 {
-        return lex_char(src, i, line, col, out);
+fn parse_params(tokens, pos, acc) {
+    let ctype = token_type_at(tokens, pos);
+    if str_contains(ctype, "OP1") {
+        let op_val = token_value_at(tokens, pos);
+        if str_contains(op_val, ")") {
+            let cpos = next_token_pos(tokens, pos);
+            return enc(cpos, acc);
+        }
     }
-    let two = str_slice(src, i, i + 2);
-    let end_check = str_contains("*/", two);
-    if end_check {
-        return lex_char(src, i + 2, line, col + 2, out);
+    if str_contains(ctype, "IDENT") {
+        let name = token_value_at(tokens, pos);
+        let np = next_token_pos(tokens, pos);
+        let ctype2 = token_type_at(tokens, np);
+        if str_contains(ctype2, "OP1") {
+            let op_val2 = token_value_at(tokens, np);
+            if str_contains(op_val2, ",") {
+                return parse_params(tokens, next_token_pos(tokens, np), str_concat(acc, str_concat(",", name)));
+            }
+        }
+        return enc(next_token_pos(tokens, np), str_concat(acc, str_concat(",", name)));
     }
-    let ch = str_slice(src, i, i + 1);
-    let nl_check = str_contains("\n", ch);
-    if nl_check {
-        return lex_skip_bc(src, i + 1, line + 1, 1, out);
-    } else {
-        return lex_skip_bc(src, i + 1, line, col + 1, out);
-    }
+    return enc(pos, str_concat("ERROR(", str_concat("expect param", ")")));
 }
 
-// ---- Entry point ----
+fn parse_fn(tokens, pos) {
+    let np = next_token_pos(tokens, pos);
+    let ntype = token_type_at(tokens, np);
+    if !str_contains(ntype, "IDENT") {
+        return enc(np, str_concat("ERROR(", str_concat("expect fn name", ")")));
+    }
+    let fname = token_value_at(tokens, np);
+    let np2 = next_token_pos(tokens, np);
+    let ctype = token_type_at(tokens, np2);
+    if str_contains(ctype, "OP1") {
+        let op_val = token_value_at(tokens, np2);
+        if !str_contains(op_val, "(") {
+            return enc(np2, str_concat("ERROR(", str_concat("expect (", ")")));
+        }
+    } else {
+        return enc(np2, str_concat("ERROR(", str_concat("expect (", ")")));
+    }
+    let np3 = next_token_pos(tokens, np2);
+    let params = parse_params(tokens, np3, "");
+    let ppos = extract_pos(params);
+    let ptext = extract_args(params);
+    let btype = token_type_at(tokens, ppos);
+    if str_contains(btype, "OP1") {
+        let op_val = token_value_at(tokens, ppos);
+        if !str_contains(op_val, "{") {
+            return enc(ppos, str_concat("ERROR(", str_concat("expect {", ")")));
+        }
+    } else {
+        return enc(ppos, str_concat("ERROR(", str_concat("expect {", ")")));
+    }
+    let block = parse_block(tokens, ppos);
+    let bpos = extract_pos(block);
+    let btext = extract_args(block);
+    let fn_text = str_concat("FN(", str_concat(fname, str_concat(ptext, str_concat(")", str_concat("\n", btext)))));
+    return enc(bpos, fn_text);
+}
+
+fn parse_module(tokens, pos, items) {
+    if is_eof(tokens, pos) {
+        return enc(pos, str_concat("MODULE(", str_concat(str_join(items, "\n"), ")")));
+    }
+    let ttype = token_type_at(tokens, pos);
+    if str_contains(ttype, "KEYWORD") {
+        let tval = token_value_at(tokens, pos);
+        if str_contains(tval, "fn") {
+            let fn_result = parse_fn(tokens, pos);
+            let fpos = extract_pos(fn_result);
+            let ftext = extract_args(fn_result);
+            let pushed = arr_push(items, ftext);
+            return parse_module(tokens, fpos, items);
+        }
+    }
+    let stmt = parse_statement(tokens, pos, 0.0);
+    let spos = extract_pos(stmt);
+    if spos == pos {
+        let badt = token_type_at(tokens, pos);
+        let badv = token_value_at(tokens, pos);
+        let err = str_concat("ERROR(stuck ", str_concat(badt, str_concat(":", str_concat(badv, ")"))));
+        let pushed = arr_push(items, err);
+        return parse_module(tokens, next_token_pos(tokens, pos), items);
+    }
+    let stext = extract_args(stmt);
+    let pushed = arr_push(items, stext);
+    return parse_module(tokens, spos, items);
+}
+
+fn generate_code(ast) {
+    return "";
+}
 
 fn compile_file(in_path, out_path) {
     let src = file_read(in_path);
-    let tokens = lex_char(src, 0, 1, 1, "");
-    let ir = str_concat("omni_ir_v1\n", str_concat(tokens, "\n"));
+    let tokens = lex_char(src, 0, 1, 1, arr_new());
+    let parsed = parse_module(tokens, 0, arr_new());
+    let ppos = extract_pos(parsed);
+    let ptext = extract_args(parsed);
+    let ir = str_concat("omni_ast_v1\n", str_concat(ptext, "\n"));
     let ok = file_write(out_path, ir);
-    return len(tokens);
+    return ppos;
 }
 
-let count = compile_file("src/bootstrap/ddc_probe.omni", "target/stage2_ir.txt");
+let count = compile_file("target/min_test.omni", "target/stage2_ir.txt");
 print(count);
+

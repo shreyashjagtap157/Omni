@@ -231,6 +231,8 @@ fn format_expr(expr: &Expr) -> String {
                 Token::Percent => "%",
                 Token::EqualEqual => "==",
                 Token::BangEqual => "!=",
+                Token::LogicalAnd => "&&",
+                Token::LogicalOr => "||",
                 Token::Less => "<",
                 Token::LessEqual => "<=",
                 Token::Greater => ">",
@@ -499,6 +501,10 @@ pub enum Token {
     GreaterEqual,
     EqualEqual,
     BangEqual,
+    LogicalAnd,
+    LogicalOr,
+    Ampersand,
+    Pipe,
     PlusEqual,
     MinusEqual,
     StarEqual,
@@ -776,6 +782,34 @@ impl Lexer {
                 } else {
                     Some(TokenWithLoc {
                         token: Token::Bang,
+                        location: loc,
+                    })
+                }
+            }
+            '&' => {
+                if self.peek() == '&' {
+                    self.advance();
+                    Some(TokenWithLoc {
+                        token: Token::LogicalAnd,
+                        location: loc,
+                    })
+                } else {
+                    Some(TokenWithLoc {
+                        token: Token::Ampersand,
+                        location: loc,
+                    })
+                }
+            }
+            '|' => {
+                if self.peek() == '|' {
+                    self.advance();
+                    Some(TokenWithLoc {
+                        token: Token::LogicalOr,
+                        location: loc,
+                    })
+                } else {
+                    Some(TokenWithLoc {
+                        token: Token::Pipe,
                         location: loc,
                     })
                 }
@@ -1484,7 +1518,7 @@ impl TypeChecker {
                     | Token::GreaterEqual
                     | Token::EqualEqual
                     | Token::BangEqual => {
-                        if left_ty == right_ty {
+                        let result_ty = if left_ty == right_ty {
                             left_ty
                         } else if left_ty.is_numeric() && right_ty.is_numeric() {
                             Type::F64
@@ -1503,6 +1537,40 @@ impl TypeChecker {
                                     "operator {:?} requires operands of matching numeric types",
                                     op
                                 )),
+                            });
+                            Type::Unknown
+                        };
+                        // Comparisons always evaluate to a boolean, regardless
+                        // of the operand types they compare.
+                        if matches!(
+                            op,
+                            Token::Less
+                                | Token::LessEqual
+                                | Token::Greater
+                                | Token::GreaterEqual
+                                | Token::EqualEqual
+                                | Token::BangEqual
+                        ) {
+                            Type::Bool
+                        } else {
+                            result_ty
+                        }
+                    }
+                    Token::LogicalAnd | Token::LogicalOr => {
+                        let left_ok = left_ty == Type::Bool
+                            || left_ty.is_numeric()
+                            || left_ty == Type::Unknown;
+                        let right_ok = right_ty == Type::Bool
+                            || right_ty.is_numeric()
+                            || right_ty == Type::Unknown;
+                        if left_ok && right_ok {
+                            Type::Bool
+                        } else {
+                            self.errors.push(TypeError {
+                                message: "logical operators require boolean or numeric operands"
+                                    .to_string(),
+                                location: *location,
+                                hint: None,
                             });
                             Type::Unknown
                         }
@@ -1567,8 +1635,8 @@ impl TypeChecker {
                             }
                             return Type::F64;
                         }
-                        "type" | "str_trim" | "str_slice" | "str_concat" | "file_read"
-                        | "env_get" | "dir_list" => {
+                        "type" | "str_trim" | "str_slice" | "str_concat" | "str_join"
+                        | "file_read" | "env_get" | "dir_list" => {
                             for arg in arguments {
                                 self.check_expr(arg);
                             }
@@ -1586,7 +1654,7 @@ impl TypeChecker {
                             }
                             return Type::Bool;
                         }
-                        "time_ms" | "proc_run" | "map_set" => {
+                        "time_ms" | "proc_run" | "map_set" | "arr_push" => {
                             for arg in arguments {
                                 self.check_expr(arg);
                             }
@@ -1615,6 +1683,12 @@ impl TypeChecker {
                                 self.check_expr(arg);
                             }
                             return Type::F64;
+                        }
+                        "arr_new" | "arr_get" => {
+                            for arg in arguments {
+                                self.check_expr(arg);
+                            }
+                            return Type::Any;
                         }
                         "min" | "max" => {
                             for arg in arguments {

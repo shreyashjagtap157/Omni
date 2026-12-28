@@ -481,7 +481,13 @@ impl Codegen {
             }
 
             for inst in &block.insts {
-                emit_inst(&mut builder, &mut declared, &mut defined, &call_funcs, inst)?;
+                if let Err(e) =
+                    emit_inst(&mut builder, &mut declared, &mut defined, &call_funcs, inst)
+                {
+                    return Err(CodegenError {
+                        message: format!("{} (block {}, inst {:?})", e.message, block_id, inst),
+                    });
+                }
             }
 
             match &block.terminator {
@@ -547,7 +553,13 @@ impl Codegen {
                     then_target,
                     else_target,
                 }) => {
-                    let c = value_to_crane(&mut builder, &mut declared, &mut defined, cond)?;
+                    let c = value_to_crane(&mut builder, &mut declared, &mut defined, cond)
+                        .map_err(|e| CodegenError {
+                            message: format!(
+                                "{} (block {}, JumpIf cond {:?})",
+                                e.message, block_id, cond
+                            ),
+                        })?;
                     let zero = builder.ins().iconst(types::I64, 0);
                     let nil_tag = builder.ins().iconst(types::I64, TAG_NIL as i64);
                     let false_tag = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
@@ -738,6 +750,34 @@ fn emit_inst(
             let t = builder.ins().iconst(types::I64, TAG_BOOL_TRUE as i64);
             let f = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
             let val = builder.ins().select(cmp, t, f);
+            store_var(builder, declared, defined, dst, val);
+            Ok(dst.clone())
+        }
+        Inst::And { dst, lhs, rhs } => {
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
+            let zero = builder.ins().iconst(types::I64, 0);
+            let false_tag = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
+            let t = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
+            let eq_zero = builder.ins().icmp(IntCC::Equal, l, zero);
+            let eq_false_tag = builder.ins().icmp(IntCC::Equal, l, false_tag);
+            // If l == 0 → false; else if l == TAG_BOOL_FALSE → false; else → rhs
+            let sel1 = builder.ins().select(eq_zero, t, r);
+            let val = builder.ins().select(eq_false_tag, t, sel1);
+            store_var(builder, declared, defined, dst, val);
+            Ok(dst.clone())
+        }
+        Inst::Or { dst, lhs, rhs } => {
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
+            let zero = builder.ins().iconst(types::I64, 0);
+            let false_tag = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
+            let t = builder.ins().iconst(types::I64, TAG_BOOL_TRUE as i64);
+            let eq_zero = builder.ins().icmp(IntCC::Equal, l, zero);
+            let eq_false_tag = builder.ins().icmp(IntCC::Equal, l, false_tag);
+            // If l != 0 and l != TAG_BOOL_FALSE → true; else → rhs
+            let sel1 = builder.ins().select(eq_zero, r, t);
+            let val = builder.ins().select(eq_false_tag, r, sel1);
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
@@ -1105,6 +1145,8 @@ fn inst_def_regs(inst: &Inst) -> Vec<usize> {
         | Inst::Le { dst, .. }
         | Inst::Gt { dst, .. }
         | Inst::Ge { dst, .. }
+        | Inst::And { dst, .. }
+        | Inst::Or { dst, .. }
         | Inst::Neg { dst, .. }
         | Inst::Not { dst, .. }
         | Inst::Load { dst, .. }
@@ -1153,7 +1195,9 @@ fn inst_read_regs(inst: &Inst) -> Vec<usize> {
         | Inst::Lt { lhs, rhs, .. }
         | Inst::Le { lhs, rhs, .. }
         | Inst::Gt { lhs, rhs, .. }
-        | Inst::Ge { lhs, rhs, .. } => reg_of(lhs).into_iter().chain(reg_of(rhs)).collect(),
+        | Inst::Ge { lhs, rhs, .. }
+        | Inst::And { lhs, rhs, .. }
+        | Inst::Or { lhs, rhs, .. } => reg_of(lhs).into_iter().chain(reg_of(rhs)).collect(),
         Inst::Neg { src, .. } | Inst::Not { src, .. } => reg_of(src),
         Inst::Load { src, .. } => reg_of(src),
         Inst::Store { src, dst, .. } => reg_of(src).into_iter().chain(reg_of(dst)).collect(),
@@ -1200,7 +1244,12 @@ fn block_call_args(
         .unwrap_or_default()
         .iter()
     {
-        let val = value_to_crane(builder, declared, defined, src)?;
+        let val = value_to_crane(builder, declared, defined, src).map_err(|e| CodegenError {
+            message: format!(
+                "{} (edge {} -> {}, src {:?})",
+                e.message, source_block, target, src
+            ),
+        })?;
         args.push(val);
     }
     Ok(args)

@@ -95,10 +95,23 @@ pub extern "C" fn omni_str_contains(haystack: i64, needle: i64) -> i64 {
 
 #[no_mangle]
 pub extern "C" fn omni_str_slice(s: i64, start: i64, end: i64) -> i64 {
-    let text = value_to_string(s as u64);
-    let st = (f64::from_bits(start as u64) as usize).min(text.len());
-    let en = (f64::from_bits(end as u64) as usize).min(text.len());
-    let sliced: String = text.chars().skip(st).take(en.saturating_sub(st)).collect();
+    let bits = s as u64;
+    let st = f64::from_bits(start as u64) as usize;
+    let en = f64::from_bits(end as u64) as usize;
+    let sliced: String;
+    if is_heap_string(bits) {
+        let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+        let strs = strings_lock();
+        let text = strs.get(idx).map(String::as_str).unwrap_or("");
+        let st = st.min(text.len());
+        let en = en.min(text.len());
+        sliced = text.chars().skip(st).take(en.saturating_sub(st)).collect();
+    } else {
+        let text = value_to_string(bits);
+        let st = st.min(text.len());
+        let en = en.min(text.len());
+        sliced = text.chars().skip(st).take(en.saturating_sub(st)).collect();
+    }
     alloc_heap_string(sliced)
 }
 
@@ -424,6 +437,28 @@ pub extern "C" fn omni_arr_push(arr: i64, val: i64) -> i64 {
         }
     }
     0
+}
+
+#[no_mangle]
+pub extern "C" fn omni_str_join(arr: i64, sep: i64) -> i64 {
+    let bits = arr as u64;
+    let separator = value_to_string(sep as u64);
+    if (bits & 0xFFFF_0000_0000_0000) == TAG_ARRAY_PREFIX {
+        let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+        let arrays = arrays_lock();
+        if let Some(v) = arrays.get(idx) {
+            let mut out = String::new();
+            for (i, &val) in v.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(&separator);
+                }
+                out.push_str(&value_to_string(val as u64));
+            }
+            drop(arrays);
+            return alloc_heap_string(out);
+        }
+    }
+    TAG_NIL as i64
 }
 
 #[no_mangle]
