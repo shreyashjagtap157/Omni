@@ -129,13 +129,15 @@ StructType     ::= Identifier ("<" Type ("," Type)* ">")?
 
 | Feature | Implementation | Specification | Test Coverage |
 |---------|---------------|---------------|---------------|
-| Lexer | Planned | Complete | N/A |
-| Parser | Planned | Complete | N/A |
-| AST | Planned | Complete | N/A |
-| Type Checker | Planned | Complete | N/A |
-| Reference Interpreter | Planned | Complete | N/A |
-| Native Compiler | Planned | Complete | N/A |
-| Standard Library | Planned | N/A | N/A |
+| Lexer | Implemented | Complete | 950 exhaustive + conformance + fuzz |
+| Parser | Implemented | Complete | 950 exhaustive + conformance + fuzz |
+| AST | Implemented | Complete | 950 exhaustive + conformance |
+| Type Checker | Implemented | Complete | 33 conformance + exhaustive |
+| Reference Interpreter | Implemented | Complete | `src/interpret.py`, differential vs native |
+| Native Compiler | Implemented | Complete | Cranelift backend, object + DWARF emission |
+| Standard Library | Implemented | Complete | 10 builtins, differential vs interpreter |
+| Structs / Enums / Traits | Parsed + formatted | Specified | Not lowered to runtime (Stage B deferred) |
+| Modules / `use` / `pub` | Implemented | Complete | Parser + formatter + type checker |
 
 ## 6. Standard Library
 

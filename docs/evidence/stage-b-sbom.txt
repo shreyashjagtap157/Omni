@@ -1,88 +1,105 @@
-# Omni Compiler SBOM (CycloneDX-compatible)
-# Generated from cargo metadata
-# Total packages: 84
-
-adler2 2.0.1 unknown
-ahash 0.8.17 unknown
-anyhow 1.0.105 unknown
-arbitrary 1.5.0 unknown
-block-buffer 0.10.4 unknown
-bumpalo 3.20.4 unknown
-cfg-if 1.0.5 unknown
-cpufeatures 0.2.17 unknown
-cranelift-bforest 0.110.3 unknown
-cranelift-bitset 0.110.3 unknown
-cranelift-codegen 0.110.3 unknown
-cranelift-codegen-meta 0.110.3 unknown
-cranelift-codegen-shared 0.110.3 unknown
-cranelift-control 0.110.3 unknown
-cranelift-entity 0.110.3 unknown
-cranelift-frontend 0.110.3 unknown
-cranelift-isle 0.110.3 unknown
-cranelift-module 0.110.3 unknown
-cranelift-object 0.110.3 unknown
-crc32fast 1.5.6 unknown
-crypto-common 0.1.7 unknown
-diff 0.1.13 unknown
-digest 0.10.7 unknown
-equivalent 1.0.3 unknown
-fallible-iterator 0.3.0 unknown
-flate2 1.1.11 unknown
-foldhash 0.1.5 unknown
-generic-array 0.14.7 unknown
-getrandom 0.4.4 unknown
-gimli 0.28.1 unknown
-hashbrown 0.13.2 unknown
-hashbrown 0.14.5 unknown
-hashbrown 0.15.5 unknown
-hashbrown 0.17.2 unknown
-indexmap 2.15.0 unknown
-itoa 1.0.18 unknown
-js-sys 0.3.107 unknown
-libc 0.2.191 unknown
-log 0.4.35 unknown
-memchr 2.8.4 unknown
-miniz_oxide 0.9.1 unknown
-object 0.36.7 unknown
-omni-compiler 0.1.0-alpha unknown
-once_cell 1.21.4 unknown
-pretty_assertions 1.4.1 unknown
-proc-macro2 1.0.107 unknown
-quote 1.0.47 unknown
-r-efi 7.2.0 unknown
-regalloc2 0.9.3 unknown
-rustc-hash 1.1.0 unknown
-rustversion 1.0.23 unknown
-ruzstd 0.7.3 unknown
-serde 1.0.230 unknown
-serde_core 1.0.230 unknown
-serde_derive 1.0.230 unknown
-serde_json 1.0.157 unknown
-serde_spanned 0.6.9 unknown
-sha2 0.10.9 unknown
-simd-adler32 0.3.10 unknown
-slice-group-by 0.3.1 unknown
-smallvec 1.16.7 unknown
-stable_deref_trait 1.2.1 unknown
-static_assertions 1.1.0 unknown
-syn 2.0.119 unknown
-syn 3.0.10 unknown
-target-lexicon 0.12.16 unknown
-toml 0.8.23 unknown
-toml_datetime 0.6.11 unknown
-toml_edit 0.22.27 unknown
-toml_write 0.1.2 unknown
-twox-hash 1.6.3 unknown
-typenum 1.20.1 unknown
-unicode-ident 1.0.27 unknown
-version_check 0.9.5 unknown
-wasm-bindgen 0.2.130 unknown
-wasm-bindgen-macro 0.2.130 unknown
-wasm-bindgen-macro-support 0.2.130 unknown
-wasm-bindgen-shared 0.2.130 unknown
-winnow 0.7.15 unknown
-yansi 1.0.1 unknown
-zerocopy 0.8.66 unknown
-zerocopy-derive 0.8.66 unknown
-zlib-rs 0.6.10 unknown
-zmij 1.0.23 unknown
+adler2 v2.0.1 0BSD OR MIT OR Apache-2.0
+ahash v0.8.17 MIT OR Apache-2.0
+anyhow v1.0.105 MIT OR Apache-2.0
+anyhow v1.0.105 MIT OR Apache-2.0
+arbitrary v1.5.0 MIT OR Apache-2.0
+block-buffer v0.10.4 MIT OR Apache-2.0
+bumpalo v3.20.4 MIT OR Apache-2.0
+cfg-if v1.0.5 MIT OR Apache-2.0
+cfg-if v1.0.5 MIT OR Apache-2.0
+cfg-if v1.0.5 MIT OR Apache-2.0
+cfg-if v1.0.5 MIT OR Apache-2.0
+cpufeatures v0.2.17 MIT OR Apache-2.0
+cranelift-bforest v0.110.3 Apache-2.0 WITH LLVM-exception
+cranelift-bitset v0.110.3 Apache-2.0 WITH LLVM-exception
+cranelift-bitset v0.110.3 Apache-2.0 WITH LLVM-exception
+cranelift-codegen v0.110.3 Apache-2.0 WITH LLVM-exception
+cranelift-codegen v0.110.3 Apache-2.0 WITH LLVM-exception (*)
+cranelift-codegen v0.110.3 Apache-2.0 WITH LLVM-exception (*)
+cranelift-codegen v0.110.3 Apache-2.0 WITH LLVM-exception (*)
+cranelift-codegen-shared v0.110.3 Apache-2.0 WITH LLVM-exception
+cranelift-control v0.110.3 Apache-2.0 WITH LLVM-exception
+cranelift-control v0.110.3 Apache-2.0 WITH LLVM-exception (*)
+cranelift-control v0.110.3 Apache-2.0 WITH LLVM-exception (*)
+cranelift-entity v0.110.3 Apache-2.0 WITH LLVM-exception
+cranelift-entity v0.110.3 Apache-2.0 WITH LLVM-exception (*)
+cranelift-frontend v0.110.3 Apache-2.0 WITH LLVM-exception
+cranelift-module v0.110.3 Apache-2.0 WITH LLVM-exception
+cranelift-module v0.110.3 Apache-2.0 WITH LLVM-exception (*)
+cranelift-object v0.110.3 Apache-2.0 WITH LLVM-exception
+crc32fast v1.5.6 MIT OR Apache-2.0
+crc32fast v1.5.6 MIT OR Apache-2.0 (*)
+crypto-common v0.1.7 MIT OR Apache-2.0
+digest v0.10.7 MIT OR Apache-2.0
+equivalent v1.0.3 Apache-2.0 OR MIT
+flate2 v1.1.11 MIT OR Apache-2.0
+foldhash v0.1.5 Zlib
+generic-array v0.14.7 MIT
+generic-array v0.14.7 MIT (*)
+gimli v0.28.1 MIT OR Apache-2.0
+hashbrown v0.13.2 MIT OR Apache-2.0
+hashbrown v0.14.5 MIT OR Apache-2.0
+hashbrown v0.15.5 MIT OR Apache-2.0
+hashbrown v0.17.2 MIT OR Apache-2.0
+indexmap v2.15.0 Apache-2.0 OR MIT
+indexmap v2.15.0 Apache-2.0 OR MIT (*)
+indexmap v2.15.0 Apache-2.0 OR MIT (*)
+itoa v1.0.18 MIT OR Apache-2.0
+log v0.4.35 MIT OR Apache-2.0
+log v0.4.35 MIT OR Apache-2.0
+log v0.4.35 MIT OR Apache-2.0
+log v0.4.35 MIT OR Apache-2.0
+memchr v2.8.4 Unlicense OR MIT
+memchr v2.8.4 Unlicense OR MIT
+miniz_oxide v0.9.1 MIT OR Zlib OR Apache-2.0
+object v0.36.7 Apache-2.0 OR MIT
+object v0.36.7 Apache-2.0 OR MIT (*)
+omni-compiler v0.1.0-alpha (C:\Users\siddh\Downloads\ABC\Omni\src\compiler) MIT
+once_cell v1.21.4 MIT OR Apache-2.0
+package:   C:\Users\siddh\Downloads\ABC\Omni\src\compiler\Cargo.toml
+proc-macro2 v1.0.107 MIT OR Apache-2.0
+proc-macro2 v1.0.107 MIT OR Apache-2.0 (*)
+proc-macro2 v1.0.107 MIT OR Apache-2.0 (*)
+quote v1.0.47 MIT OR Apache-2.0
+quote v1.0.47 MIT OR Apache-2.0 (*)
+regalloc2 v0.9.3 Apache-2.0 WITH LLVM-exception
+rustc-hash v1.1.0 Apache-2.0/MIT
+rustc-hash v1.1.0 Apache-2.0/MIT
+ruzstd v0.7.3 MIT
+serde v1.0.230 MIT OR Apache-2.0
+serde v1.0.230 MIT OR Apache-2.0 (*)
+serde v1.0.230 MIT OR Apache-2.0 (*)
+serde v1.0.230 MIT OR Apache-2.0 (*)
+serde v1.0.230 MIT OR Apache-2.0 (*)
+serde_core v1.0.230 MIT OR Apache-2.0
+serde_core v1.0.230 MIT OR Apache-2.0
+serde_derive v1.0.230 (proc-macro) MIT OR Apache-2.0
+serde_json v1.0.157 MIT OR Apache-2.0
+serde_spanned v0.6.9 MIT OR Apache-2.0
+serde_spanned v0.6.9 MIT OR Apache-2.0 (*)
+sha2 v0.10.9 MIT OR Apache-2.0
+simd-adler32 v0.3.10 MIT
+slice-group-by v0.3.1 MIT
+smallvec v1.16.7 MIT OR Apache-2.0
+smallvec v1.16.7 MIT OR Apache-2.0
+smallvec v1.16.7 MIT OR Apache-2.0
+static_assertions v1.1.0 MIT OR Apache-2.0
+syn v3.0.10 MIT OR Apache-2.0
+target-lexicon v0.12.16 Apache-2.0 WITH LLVM-exception
+target-lexicon v0.12.16 Apache-2.0 WITH LLVM-exception
+target-lexicon v0.12.16 Apache-2.0 WITH LLVM-exception
+target-lexicon v0.12.16 Apache-2.0 WITH LLVM-exception
+toml v0.8.23 MIT OR Apache-2.0
+toml_datetime v0.6.11 MIT OR Apache-2.0
+toml_datetime v0.6.11 MIT OR Apache-2.0 (*)
+toml_edit v0.22.27 MIT OR Apache-2.0
+toml_write v0.1.2 MIT OR Apache-2.0
+twox-hash v1.6.3 MIT
+typenum v1.20.1 MIT OR Apache-2.0
+typenum v1.20.1 MIT OR Apache-2.0
+unicode-ident v1.0.27 (MIT OR Apache-2.0) AND Unicode-3.0
+unicode-ident v1.0.27 (MIT OR Apache-2.0) AND Unicode-3.0
+winnow v0.7.15 MIT
+workspace: C:\Users\siddh\Downloads\ABC\Omni\Cargo.toml
+zerocopy v0.8.66 BSD-2-Clause OR Apache-2.0 OR MIT
+zmij v1.0.23 MIT

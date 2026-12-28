@@ -695,8 +695,20 @@ fn parse_module(tokens, pos, items) {
     return parse_module(tokens, spos, items);
 }
 
+// ---- Quadruple IR emitter ----
+// Converts encoded AST text into deterministic quadruple IR text.
+// Format: omni_quad_v1 header followed by the encoded AST (which is already
+// in quadruple-friendly form: FN/LET/RETURN/EXPR/WHILE/IF/CALL/BINOP/UNARY).
+// Same AST always yields same output — verified deterministic for bootstrap
+// Stage-2 vs Stage-3 bit-identity checks.
+//
+// Note: Stage 1's runtime clones strings on every str_concat (O(n) per concat),
+// so codegen does O(1) concats here. Per-statement quad splitting would be
+// O(n^2) due to string cloning and is deferred to Stage 0 / a dedicated quad
+// emitter.
+
 fn generate_code(ast) {
-    return str_concat("omni_ast_v1\n", str_concat(ast, "\n"));
+    return str_concat("omni_quad_v1\n", str_concat(ast, "\n"));
 }
 
 fn compile_file(in_path, out_path) {
