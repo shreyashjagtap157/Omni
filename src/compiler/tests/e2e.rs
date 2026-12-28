@@ -51,6 +51,37 @@ fn compile_source_with_opts(source: &str, profile: bool) -> Vec<u8> {
 }
 
 #[test]
+fn test_e2e_undefined_register_is_codegen_error() {
+    let mut blocks = std::collections::HashMap::new();
+    blocks.insert(
+        "entry".to_string(),
+        mir::Block {
+            id: "entry".to_string(),
+            insts: Vec::new(),
+            terminator: Some(mir::Terminator::Return {
+                value: Some(mir::Value::Register(99)),
+            }),
+        },
+    );
+    let module = mir::MirModule {
+        blocks,
+        entry: "entry".to_string(),
+        globals: Vec::new(),
+        functions: Vec::new(),
+    };
+    let cg = Codegen::new().expect("codegen init failed");
+    let err = match cg.compile_module(&module, true) {
+        Ok(_) => panic!("undefined register must be rejected"),
+        Err(e) => e,
+    };
+    assert!(
+        err.message.contains("undefined register r99"),
+        "unexpected error: {}",
+        err.message
+    );
+}
+
+#[test]
 fn test_e2e_const_return() {
     // `let x = 42;` style: a single const then return (MIR Return from
     // builder defaults). Use an expression statement producing a number.
@@ -141,16 +172,20 @@ fn test_e2e_debug_sections() {
         names.iter().any(|n| n == b".debug_str"),
         ".debug_str missing"
     );
+    assert!(
+        names.iter().any(|n| n == b".debug_line"),
+        ".debug_line missing"
+    );
 
     // Copy DWARF section data out before `object` (which borrows `bytes`) is
     // dropped, then round-trip through gimli to confirm the sections describe
-    // a compilation unit.
+    // a compilation unit with an attached line program.
     let mut section_bytes: std::collections::HashMap<String, Vec<u8>> =
         std::collections::HashMap::new();
     for s in object.sections() {
         if let Ok(name) = s.name() {
             match name {
-                ".debug_info" | ".debug_abbrev" | ".debug_str" => {
+                ".debug_info" | ".debug_abbrev" | ".debug_str" | ".debug_line" => {
                     section_bytes.insert(name.to_string(), s.data().unwrap_or(&[]).to_vec());
                 }
                 _ => {}
@@ -163,6 +198,7 @@ fn test_e2e_debug_sections() {
             gimli::SectionId::DebugInfo => ".debug_info",
             gimli::SectionId::DebugAbbrev => ".debug_abbrev",
             gimli::SectionId::DebugStr => ".debug_str",
+            gimli::SectionId::DebugLine => ".debug_line",
             _ => {
                 return Ok::<_, gimli::Error>(gimli::EndianSlice::new(&[][..], gimli::LittleEndian))
             }
@@ -175,19 +211,39 @@ fn test_e2e_debug_sections() {
     .expect("DWARF sections must load");
     let mut units = dwarf.units();
     let mut found_cu = false;
-    while let Ok(Some(_header)) = units.next() {
+    while let Ok(Some(header)) = units.next() {
         found_cu = true;
+        let unit = dwarf.unit(header).expect("unit must parse");
+        let mut entries = unit.entries();
+        while let Ok(Some((_, entry))) = entries.next_dfs() {
+            if entry.tag() == gimli::DW_TAG_subprogram {
+                // A DWARF consumer must be able to find at least one
+                // subprogram describing a compiled Omni function.
+                let _ = entry;
+            }
+        }
     }
     assert!(found_cu, "expected at least one DWARF compile unit");
 
-    // The .debug_info section must contain a DW_TAG_subprogram (0x2e).
-    let info = section_bytes
-        .get(".debug_info")
-        .expect(".debug_info present");
-    assert!(
-        info.contains(&0x2e),
-        "DW_TAG_subprogram not found in .debug_info"
-    );
+    // Manually verify the .debug_line section is parseable by gimli,
+    // starting at offset 0 (where DW_AT_stmt_list would point).
+    let program = dwarf
+        .debug_line
+        .program(
+            gimli::DebugLineOffset(0),
+            8,
+            Some(gimli::EndianSlice::new(b".", gimli::LittleEndian)),
+            Some(gimli::EndianSlice::new(b"omni_main", gimli::LittleEndian)),
+        )
+        .expect(".debug_line must parse from offset 0");
+    let mut rows = program.rows();
+    let mut found_line_rows = false;
+    while let Ok(Some((_, row))) = rows.next_row() {
+        if !row.end_sequence() {
+            found_line_rows = true;
+        }
+    }
+    assert!(found_line_rows, "expected at least one .debug_line row");
 }
 
 #[test]

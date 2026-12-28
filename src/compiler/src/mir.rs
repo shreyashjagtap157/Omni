@@ -1,4 +1,4 @@
-﻿//! Mid-level IR (MIR) for the Omni compiler
+//! Mid-level IR (MIR) for the Omni compiler
 //!
 //! Three-address code representation with basic block structure.
 //! MIR is the bridge between typed AST and low-level IR.
@@ -110,6 +110,18 @@ pub enum Inst {
         rhs: Value,
     },
     Ge {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
+
+    // Logical
+    And {
+        dst: Value,
+        lhs: Value,
+        rhs: Value,
+    },
+    Or {
         dst: Value,
         lhs: Value,
         rhs: Value,
@@ -447,13 +459,25 @@ impl MirBuilder {
                 // The block that falls into the loop header on the first
                 // iteration (the current block before the loop).
                 let parent_id = self.current_block.take().unwrap();
+                // Preserve instructions already emitted in the parent block;
+                // resetting current_insts for the header must not drop them.
+                let parent_insts = std::mem::take(&mut self.current_insts);
+                let saved_last_value = self.last_block_value.clone();
 
                 // ---- Header block: phis + condition ----
                 // Create the phi destination registers before emitting the
                 // condition so the condition reads the phi destinations (the
                 // current loop-carried values) rather than undefined registers.
+                // Only variables reassigned in the body need a loop-carried
+                // phi; unmodified variables would otherwise get a self-
+                // referential phi and lose their value across the back edge.
+                let mut assigned = HashSet::new();
+                collect_assigned_vars(body, &mut assigned);
                 let mut phi_specs: Vec<(String, Value, Value)> = Vec::new();
                 for (name, pre_reg) in &vars_pre_loop {
+                    if !assigned.contains(name) {
+                        continue;
+                    }
                     let phi_dst = self.next_reg();
                     self.vars.insert(name.clone(), phi_dst.clone());
                     phi_specs.push((name.clone(), phi_dst, pre_reg.clone()));
@@ -477,7 +501,7 @@ impl MirBuilder {
                 // the condition check on every entry, including the first.
                 let parent_block = Block {
                     id: parent_id.clone(),
-                    insts: std::mem::take(&mut self.current_insts),
+                    insts: parent_insts,
                     terminator: Some(Terminator::Jump {
                         target: header_block.clone(),
                     }),
@@ -511,6 +535,11 @@ impl MirBuilder {
                     self.blocks.insert(current_id.clone(), block);
                 }
 
+                // The block that actually reaches the header back edge: the
+                // body block normally, or an inner merge block when the body
+                // ends in nested control flow.
+                let back_edge_id = current_id;
+
                 // Body jumps back to the header to re-check the condition.
                 // Only insert body_block if it hasn't been finalized already
                 // (e.g. by break/continue at the top level of the body).
@@ -531,18 +560,23 @@ impl MirBuilder {
                 let header_block_obj = self.blocks.get_mut(&header_block).unwrap();
                 for (name, phi_dst, pre_reg) in &phi_specs {
                     let back_edge_src = post_vars.get(name).unwrap();
-                    header_block_obj.insts.insert(0, Inst::Phi {
-                        dst: phi_dst.clone(),
-                        sources: vec![
-                            (pre_reg.clone(), parent_id.clone()),
-                            (back_edge_src.clone(), body_block.clone()),
-                        ],
-                    });
+                    header_block_obj.insts.insert(
+                        0,
+                        Inst::Phi {
+                            dst: phi_dst.clone(),
+                            sources: vec![
+                                (pre_reg.clone(), parent_id.clone()),
+                                (back_edge_src.clone(), back_edge_id.clone()),
+                            ],
+                        },
+                    );
                 }
 
-                // Continue in exit block.
+                // Continue in exit block. A loop's body expressions must not
+                // become the enclosing block's return value.
                 self.current_block = Some(exit_block);
                 self.current_insts = Vec::new();
+                self.last_block_value = saved_last_value;
 
                 // After the loop, each loop-carried variable holds the value
                 // computed by the last iteration (a persistent register), so
@@ -560,6 +594,10 @@ impl MirBuilder {
                         }
                     }
                 }
+                // Bindings introduced inside the loop body are block-local:
+                // drop them so later control flow never treats a body-only
+                // register as pre-existing / loop-carried.
+                self.vars.retain(|k, _| vars_pre_loop.contains_key(k));
             }
             Stmt::Break => {
                 let (_continue_target, exit_block) = self
@@ -667,6 +705,7 @@ impl MirBuilder {
                 // SSA phi nodes at the merge block for variables bound
                 // differently on the then/else paths.
                 let vars_pre_if = self.vars.clone();
+                let saved_last_value = self.last_block_value.clone();
 
                 // Current block ends with JumpIf -> then/else.
                 let parent_id = self.current_block.take().unwrap();
@@ -681,18 +720,21 @@ impl MirBuilder {
                 };
                 self.blocks.insert(parent_id.clone(), parent_block);
 
-                // Emit then block -> jump to merge.
+                // Emit then block -> jump to merge. Branch-local expression
+                // values must not leak out as the enclosing block's value.
                 self.current_block = Some(then_block.clone());
                 self.current_insts = Vec::new();
                 self.vars = vars_pre_if.clone();
+                self.last_block_value = saved_last_value.clone();
                 for s in then_branch {
                     self.emit_stmt(s)?;
                 }
                 let vars_then = self.vars.clone();
                 let cur_then = self.current_block.take().unwrap_or(then_block.clone());
-                // Only add a Jump-to-merge terminator if the then block wasn't
-                // already finalized (e.g. by break/continue inside the branch).
-                if cur_then == then_block {
+                // Finalize whatever block the branch ended in (a nested if
+                // leaves its own merge block current) with a Jump to merge.
+                // Skip blocks already finalized (return/break/continue).
+                if !self.blocks.contains_key(&cur_then) {
                     let then_block_obj = Block {
                         id: cur_then.clone(),
                         insts: std::mem::take(&mut self.current_insts),
@@ -701,12 +743,15 @@ impl MirBuilder {
                         }),
                     };
                     self.blocks.insert(cur_then.clone(), then_block_obj);
+                } else {
+                    self.current_insts.clear();
                 }
 
                 // Emit else block -> jump to merge.
                 self.current_block = Some(else_block.clone());
                 self.current_insts = Vec::new();
                 self.vars = vars_pre_if.clone();
+                self.last_block_value = saved_last_value.clone();
                 if let Some(stmts) = else_branch {
                     for s in stmts {
                         self.emit_stmt(s)?;
@@ -714,9 +759,7 @@ impl MirBuilder {
                 }
                 let vars_else = self.vars.clone();
                 let cur_else = self.current_block.take().unwrap_or(else_block.clone());
-                // Only add a Jump-to-merge terminator if the else block wasn't
-                // already finalized (e.g. by break/continue inside the branch).
-                if cur_else == else_block {
+                if !self.blocks.contains_key(&cur_else) {
                     let else_block_obj = Block {
                         id: cur_else.clone(),
                         insts: std::mem::take(&mut self.current_insts),
@@ -725,11 +768,14 @@ impl MirBuilder {
                         }),
                     };
                     self.blocks.insert(cur_else.clone(), else_block_obj);
+                } else {
+                    self.current_insts.clear();
                 }
 
                 // Continue in merge block.
                 self.current_block = Some(merge_block.clone());
                 self.current_insts = Vec::new();
+                self.last_block_value = saved_last_value;
                 // Build SSA phi nodes at the merge block for every variable
                 // bound to different registers on the then and else paths.
                 // Each phi merges the incoming values so codegen can lower
@@ -757,6 +803,8 @@ impl MirBuilder {
                         }
                     }
                 }
+                // Branch-local bindings do not escape the if statement.
+                self.vars.retain(|k, _| vars_pre_if.contains_key(k));
             }
         }
         Ok(())
@@ -937,6 +985,20 @@ impl MirBuilder {
                             rhs,
                         });
                     }
+                    Token::LogicalAnd => {
+                        self.current_insts.push(Inst::And {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
+                    }
+                    Token::LogicalOr => {
+                        self.current_insts.push(Inst::Or {
+                            dst: dst.clone(),
+                            lhs,
+                            rhs,
+                        });
+                    }
                     _ => {}
                 }
                 Ok(dst)
@@ -957,6 +1019,7 @@ impl MirBuilder {
                         "arr_new" => Some("omni_arr_new"),
                         "arr_push" => Some("omni_arr_push"),
                         "arr_get" => Some("omni_arr_get"),
+                        "str_join" => Some("omni_str_join"),
                         "file_write" => Some("omni_file_write"),
                         "file_read" => Some("omni_file_read"),
                         "str_concat" => Some("omni_str_concat"),
@@ -1006,7 +1069,9 @@ impl MirBuilder {
                         return Ok(dst);
                     }
                 }
-                Err("User-defined function calls are not supported".to_string())
+                Err(format!(
+                    "User-defined function calls are not supported: {callee:?}"
+                ))
             }
             Expr::Array(elems) => {
                 let arr = self.next_reg();
@@ -1187,9 +1252,35 @@ impl Default for MirBuilder {
     }
 }
 
-/// MIR Optimizations (Stage B).
-///
-/// Runs constant folding, copy propagation, and dead code elimination to a
+/// Collect variable names rebound (`let` / `for`) anywhere in a statement list.
+fn collect_assigned_vars(stmts: &[Stmt], out: &mut HashSet<String>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Let { name, .. } => {
+                out.insert(name.clone());
+            }
+            Stmt::Block(items) | Stmt::Mod { items, .. } => collect_assigned_vars(items, out),
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_assigned_vars(then_branch, out);
+                if let Some(items) = else_branch {
+                    collect_assigned_vars(items, out);
+                }
+            }
+            Stmt::While { body, .. } => collect_assigned_vars(body, out),
+            Stmt::For { var, body, .. } => {
+                out.insert(var.clone());
+                collect_assigned_vars(body, out);
+            }
+            Stmt::Impl { methods, .. } => collect_assigned_vars(methods, out),
+            _ => {}
+        }
+    }
+}
+
 /// Verify structural invariants of a `MirModule`:
 /// - `entry` block exists in `module.blocks`
 /// - Every basic block has a `Terminator`
@@ -1238,6 +1329,9 @@ pub fn verify(module: &MirModule) -> Result<(), String> {
     Ok(())
 }
 
+/// MIR Optimizations (Stage B).
+///
+/// Runs constant folding, copy propagation, and dead code elimination to a
 /// fixpoint. All passes are conservative: control-flow and side-effecting
 /// instructions are never removed or reordered.
 pub fn optimize(module: &mut MirModule) -> Result<(), String> {
@@ -1498,6 +1592,14 @@ where
             replace_value(lhs, lookup, changed);
             replace_value(rhs, lookup, changed);
         }
+        Inst::And { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
+        Inst::Or { lhs, rhs, .. } => {
+            replace_value(lhs, lookup, changed);
+            replace_value(rhs, lookup, changed);
+        }
         Inst::Neg { src, .. } => {
             replace_value(src, lookup, changed);
         }
@@ -1679,6 +1781,14 @@ fn replace_register_in_inst(inst: &mut Inst, from: usize, to: usize) {
             replace_register_value(lhs, from, to);
             replace_register_value(rhs, from, to);
         }
+        Inst::And { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
+        Inst::Or { lhs, rhs, .. } => {
+            replace_register_value(lhs, from, to);
+            replace_register_value(rhs, from, to);
+        }
         Inst::Neg { src, .. } => {
             replace_register_value(src, from, to);
         }
@@ -1810,7 +1920,9 @@ fn read_values(inst: &Inst, used: &mut HashSet<usize>) {
         | Inst::Lt { lhs, rhs, .. }
         | Inst::Le { lhs, rhs, .. }
         | Inst::Gt { lhs, rhs, .. }
-        | Inst::Ge { lhs, rhs, .. } => {
+        | Inst::Ge { lhs, rhs, .. }
+        | Inst::And { lhs, rhs, .. }
+        | Inst::Or { lhs, rhs, .. } => {
             mark(lhs, used);
             mark(rhs, used);
         }
@@ -1894,6 +2006,8 @@ fn dst_of(inst: &Inst) -> Option<Value> {
         | Inst::Le { dst, .. }
         | Inst::Gt { dst, .. }
         | Inst::Ge { dst, .. }
+        | Inst::And { dst, .. }
+        | Inst::Or { dst, .. }
         | Inst::Neg { dst, .. }
         | Inst::Not { dst, .. }
         | Inst::Load { dst, .. }
@@ -2135,4 +2249,3 @@ mod tests {
         );
     }
 }
-

@@ -231,6 +231,8 @@ fn format_expr(expr: &Expr) -> String {
                 Token::Percent => "%",
                 Token::EqualEqual => "==",
                 Token::BangEqual => "!=",
+                Token::LogicalAnd => "&&",
+                Token::LogicalOr => "||",
                 Token::Less => "<",
                 Token::LessEqual => "<=",
                 Token::Greater => ">",
@@ -458,7 +460,6 @@ pub fn compile_with_options(
     mir::verify(&module).map_err(|e| CompilerError {
         message: format!("MIR verify (post-opt): {e}"),
     })?;
-
     if profile {
         profiling::instrument(&mut module);
     }
@@ -500,6 +501,10 @@ pub enum Token {
     GreaterEqual,
     EqualEqual,
     BangEqual,
+    LogicalAnd,
+    LogicalOr,
+    Ampersand,
+    Pipe,
     PlusEqual,
     MinusEqual,
     StarEqual,
@@ -777,6 +782,34 @@ impl Lexer {
                 } else {
                     Some(TokenWithLoc {
                         token: Token::Bang,
+                        location: loc,
+                    })
+                }
+            }
+            '&' => {
+                if self.peek() == '&' {
+                    self.advance();
+                    Some(TokenWithLoc {
+                        token: Token::LogicalAnd,
+                        location: loc,
+                    })
+                } else {
+                    Some(TokenWithLoc {
+                        token: Token::Ampersand,
+                        location: loc,
+                    })
+                }
+            }
+            '|' => {
+                if self.peek() == '|' {
+                    self.advance();
+                    Some(TokenWithLoc {
+                        token: Token::LogicalOr,
+                        location: loc,
+                    })
+                } else {
+                    Some(TokenWithLoc {
+                        token: Token::Pipe,
                         location: loc,
                     })
                 }
@@ -1485,7 +1518,7 @@ impl TypeChecker {
                     | Token::GreaterEqual
                     | Token::EqualEqual
                     | Token::BangEqual => {
-                        if left_ty == right_ty {
+                        let result_ty = if left_ty == right_ty {
                             left_ty
                         } else if left_ty.is_numeric() && right_ty.is_numeric() {
                             Type::F64
@@ -1504,6 +1537,40 @@ impl TypeChecker {
                                     "operator {:?} requires operands of matching numeric types",
                                     op
                                 )),
+                            });
+                            Type::Unknown
+                        };
+                        // Comparisons always evaluate to a boolean, regardless
+                        // of the operand types they compare.
+                        if matches!(
+                            op,
+                            Token::Less
+                                | Token::LessEqual
+                                | Token::Greater
+                                | Token::GreaterEqual
+                                | Token::EqualEqual
+                                | Token::BangEqual
+                        ) {
+                            Type::Bool
+                        } else {
+                            result_ty
+                        }
+                    }
+                    Token::LogicalAnd | Token::LogicalOr => {
+                        let left_ok = left_ty == Type::Bool
+                            || left_ty.is_numeric()
+                            || left_ty == Type::Unknown;
+                        let right_ok = right_ty == Type::Bool
+                            || right_ty.is_numeric()
+                            || right_ty == Type::Unknown;
+                        if left_ok && right_ok {
+                            Type::Bool
+                        } else {
+                            self.errors.push(TypeError {
+                                message: "logical operators require boolean or numeric operands"
+                                    .to_string(),
+                                location: *location,
+                                hint: None,
                             });
                             Type::Unknown
                         }
@@ -1568,7 +1635,8 @@ impl TypeChecker {
                             }
                             return Type::F64;
                         }
-                        "type" | "str_trim" | "str_slice" | "env_get" | "dir_list" => {
+                        "type" | "str_trim" | "str_slice" | "str_concat" | "str_join"
+                        | "file_read" | "env_get" | "dir_list" => {
                             for arg in arguments {
                                 self.check_expr(arg);
                             }
@@ -1580,7 +1648,13 @@ impl TypeChecker {
                             }
                             return Type::Bool;
                         }
-                        "time_ms" | "proc_run" | "map_set" => {
+                        "file_write" => {
+                            for arg in arguments {
+                                self.check_expr(arg);
+                            }
+                            return Type::Bool;
+                        }
+                        "time_ms" | "proc_run" | "map_set" | "arr_push" => {
                             for arg in arguments {
                                 self.check_expr(arg);
                             }
@@ -1609,6 +1683,12 @@ impl TypeChecker {
                                 self.check_expr(arg);
                             }
                             return Type::F64;
+                        }
+                        "arr_new" | "arr_get" => {
+                            for arg in arguments {
+                                self.check_expr(arg);
+                            }
+                            return Type::Any;
                         }
                         "min" | "max" => {
                             for arg in arguments {
@@ -1776,10 +1856,59 @@ mod tests {
         assert_eq!(formatted, src);
     }
 
+    /// Idempotency: formatting an already-formatted source is a no-op.
+    fn assert_idempotent(src: &str) {
+        let once = format_source(src);
+        let twice = format_source(&once);
+        assert_eq!(
+            once, twice,
+            "format not idempotent for:\n{src}\n-- once --\n{once}\n-- twice --\n{twice}"
+        );
+    }
+
+    #[test]
+    fn test_format_idempotent_let() {
+        assert_idempotent("let x = 1;\nlet y;\nlet z = x + y;\n");
+    }
+
+    #[test]
+    fn test_format_idempotent_fn() {
+        assert_idempotent(
+            "fn add(a, b) {\n    let s = a + b;\n    return s;\n}\nfn main() {\n    return add(1, 2);\n}\n",
+        );
+    }
+
+    #[test]
+    fn test_format_idempotent_if_else() {
+        assert_idempotent("if x == 1 {\n    return 10;\n} else {\n    return 20;\n}\n");
+        assert_idempotent(
+            "if a < b {\n    let m = a;\n} else if b < a {\n    let m = b;\n} else {\n    let m = a;\n}\n",
+        );
+    }
+
+    #[test]
+    fn test_format_idempotent_while_for() {
+        assert_idempotent("let i = 0;\nwhile i < 3 {\n    let i = i + 1;\n}\n");
+        assert_idempotent("for x in 0..10 {\n    print(x);\n}\n");
+    }
+
+    #[test]
+    fn test_format_idempotent_struct_enum_trait() {
+        assert_idempotent("struct Point {\n    x: i64,\n    y: i64,\n}\n");
+        assert_idempotent("enum Color {\n    Red,\n    Green,\n    Blue(i64),\n}\n");
+        assert_idempotent("trait Drawable {\n    fn draw();\n}\n");
+    }
+
+    #[test]
+    fn test_format_idempotent_mixed() {
+        assert_idempotent(
+            "let x = 42;\nif x > 0 {\n    print(x);\n    let y = x * 2;\n} else {\n    print(0);\n}\nwhile x > 0 {\n    let x = x - 1;\n}\n",
+        );
+    }
+
     #[test]
     fn test_type_checker_checks_return_expr() {
         let result = compile("fn bad() { return \"hello\" + 42; }", None, true);
         assert!(result.is_err());
     }
 }
-

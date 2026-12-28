@@ -3,10 +3,13 @@ param(
 )
 
 $ErrorActionPreference = "Continue"
-$compiler = Join-Path $PSScriptRoot "target\debug\omni-compile.exe"
-$validationRoot = Join-Path $PSScriptRoot "tests\validation"
+$root = Split-Path $PSScriptRoot -Parent
+$compiler = Join-Path $root "target\debug\omni-compile.exe"
+$validationRoot = Join-Path $root "tests\validation"
+$reportsDir = Join-Path $root "docs\reports"
 $tmpDir = Join-Path $env:TEMP "omni_validation_run"
 New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+New-Item -ItemType Directory -Force -Path $reportsDir | Out-Null
 
 $testFiles = Get-ChildItem -Path $validationRoot -Recurse -Filter "*.omni" | Sort-Object FullName
 if ($Category -ne "") {
@@ -105,7 +108,7 @@ foreach ($tf in $testFiles) {
 
 Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue
 
-$results | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $PSScriptRoot "report.json")
+$results | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $reportsDir "report.json")
 
 $passCount = ($results | Where-Object { $_.status -eq "PASS" }).Count
 $failCount = ($results | Where-Object { $_.status -eq "FAIL" }).Count
@@ -117,7 +120,7 @@ foreach ($r in $results) {
     $note = if ($r.reason) { $r.reason } else { "-" }
     $md += "| $($r.category) | $($r.test) | $($r.status) | $($r.wall_ms) | $($r.peak_rss_kb) | $note |"
 }
-$md -join "`n" | Set-Content (Join-Path $PSScriptRoot "report.md")
+$md -join "`n" | Set-Content (Join-Path $reportsDir "report.md")
 
 Write-Host "Validation complete: PASS=$passCount FAIL=$failCount TIMEOUT=$timeoutCount SKIP=$skipCount"
 if ($failCount -gt 0 -or $timeoutCount -gt 0) { exit 1 }

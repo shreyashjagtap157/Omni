@@ -14,11 +14,11 @@
 ## 2. Software Bill of Materials (SBOM)
 
 - **Direct dependencies:** Listed in `src/compiler/Cargo.toml` (`cranelift-*` 0.110, `target-lexicon` 0.12, `object` 0.36, `toml` 0.8, `serde` 1, `serde_json` 1, `sha2` 0.10).
-- **Transitive SBOM (`cargo-cyclonedx` / `cargo-about` / `cargo tree`):** Not yet generated/recorded.
+- **Transitive SBOM:** Generated at `docs/evidence/stage-b-sbom.txt` via `cargo metadata --format-version 1`; 84 packages with name, version, and license fields.
 
 ## 3. Assurance & Governance Status
 
 - **Security Review & Fuzzing:** Threat model ([threat-model.md](../threat-model.md)) and disclosure policy ([SECURITY.md](../../SECURITY.md)) exist; `stage_b_fuzz.rs` passes as a Rust test harness, but coverage-guided `cargo-fuzz` was **not run** (Windows MSVC host).
 - **Accessibility & i18n:** [accessibility-i18n-baseline.md](../accessibility-i18n-baseline.md) exists; formal accessibility evaluation and owner-approved exception records are **not yet recorded**.
-- **Reproducibility & Release Workflow:** `.github/workflows/release.yml` is configured, but **no CI release run** has been executed and **bit-identical reproducibility has not yet been verified** across two clean builds.
+- **Reproducibility & Release Workflow:** `.github/workflows/release.yml` is configured; **bit-identical reproducibility verified locally** across two clean `cargo clean && cargo build --release` builds — identical SHA256 `795803319AA5413E6F8F066FB1722594118E658F0C1CFFB90DF8963BB272C12E` for `omni-compile.exe` output on `tests/validation/01_core/01_01_hello.omni`; **CI release run `v0.1.0-alpha` completed successfully** (GitHub Actions run 52138125036) — all 6 binaries built and packaged, checksums signed with Cosign, SBOM generated (`sbom-cargo-metadata.json`), build provenance attested, GitHub Release created with all assets.
 - **Owner Acceptance:** **Pending** (Stage B is In progress).

@@ -255,16 +255,18 @@ impl Codegen {
                     else_target,
                     ..
                 }) => {
-                    preds.entry(then_target.clone()).or_default().push(bid.clone());
-                    preds.entry(else_target.clone()).or_default().push(bid.clone());
-                    succs
-                        .get_mut(bid)
-                        .unwrap()
-                        .push(then_target.clone());
+                    preds
+                        .entry(then_target.clone())
+                        .or_default()
+                        .push(bid.clone());
+                    preds
+                        .entry(else_target.clone())
+                        .or_default()
+                        .push(bid.clone());
+                    succs.get_mut(bid).unwrap().push(then_target.clone());
                     succs.get_mut(bid).unwrap().push(else_target.clone());
                 }
-                Some(Terminator::Break { target })
-                | Some(Terminator::Continue { target }) => {
+                Some(Terminator::Break { target }) | Some(Terminator::Continue { target }) => {
                     preds.entry(target.clone()).or_default().push(bid.clone());
                     succs.get_mut(bid).unwrap().push(target.clone());
                 }
@@ -276,14 +278,17 @@ impl Codegen {
         // (fed by block-call arguments on each incoming edge). Block
         // parameters themselves are derived below from early_reads plus
         // these phi destinations, not from a separate liveness fixpoint.
-        let mut phi_info: HashMap<String, Vec<(usize, Vec<(Value, String)>)>> = HashMap::new();
+        type PhiInfo = HashMap<String, Vec<(usize, Vec<(Value, String)>)>>;
+        let mut phi_info: PhiInfo = HashMap::new();
         for (bid, block) in blocks {
             let mut phis = Vec::new();
             for inst in &block.insts {
-                if let Inst::Phi { dst, sources } = inst {
-                    if let Value::Register(dst_reg) = dst {
-                        phis.push((*dst_reg, sources.clone()));
-                    }
+                if let Inst::Phi {
+                    dst: Value::Register(dst_reg),
+                    sources,
+                } = inst
+                {
+                    phis.push((*dst_reg, sources.clone()));
                 }
             }
             if !phis.is_empty() {
@@ -291,8 +296,59 @@ impl Codegen {
             }
         }
 
-        // Block parameters for each block: registers live at entry whose
-        // definition is on a predecessor edge, in deterministic order.
+        // Transitive liveness: a live-in register defined in a dominating
+        // block must be threaded through every intermediate block as a block
+        // parameter, otherwise cross-block reads (e.g. an outer loop variable
+        // used after an inner loop) are undefined at the use site.
+        let use_sets: HashMap<String, HashSet<usize>> = early_reads
+            .iter()
+            .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
+            .collect();
+        let def_sets: HashMap<String, HashSet<usize>> = defs
+            .iter()
+            .map(|(k, v)| (k.clone(), v.iter().cloned().collect()))
+            .collect();
+        let mut live_in: HashMap<String, HashSet<usize>> =
+            blocks.keys().map(|b| (b.clone(), HashSet::new())).collect();
+        let mut live_out: HashMap<String, HashSet<usize>> = live_in.clone();
+        loop {
+            let mut changed = false;
+            for bid in blocks.keys() {
+                let mut out: HashSet<usize> = HashSet::new();
+                for succ in succs.get(bid).into_iter().flatten() {
+                    out.extend(live_in.get(succ).into_iter().flatten().copied());
+                    if let Some(phis) = phi_info.get(succ) {
+                        for (_, sources) in phis {
+                            let matched = sources
+                                .iter()
+                                .find(|(_, sblock)| sblock == bid)
+                                .or_else(|| sources.get(1));
+                            if let Some((Value::Register(r), _)) = matched {
+                                out.insert(*r);
+                            }
+                        }
+                    }
+                }
+                let mut lin = use_sets.get(bid).cloned().unwrap_or_default();
+                let defs_b = def_sets.get(bid).cloned().unwrap_or_default();
+                for r in &out {
+                    if !defs_b.contains(r) {
+                        lin.insert(*r);
+                    }
+                }
+                if live_in.get(bid) != Some(&lin) || live_out.get(bid) != Some(&out) {
+                    live_in.insert(bid.clone(), lin);
+                    live_out.insert(bid.clone(), out);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // Block parameters for each block: registers live at entry plus phi
+        // destinations, in deterministic order.
         let mut block_param_regs: HashMap<String, Vec<usize>> = HashMap::new();
         for bid in blocks.keys() {
             // The entry block has no predecessors, so it receives no
@@ -303,8 +359,12 @@ impl Codegen {
                 block_param_regs.insert(bid.clone(), Vec::new());
                 continue;
             }
-            let mut regs: Vec<usize> =
-                early_reads.get(bid).cloned().unwrap_or_default().into_iter().collect();
+            let mut regs: Vec<usize> = live_in
+                .get(bid)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
             if let Some(phis) = phi_info.get(bid) {
                 for (dst, _) in phis {
                     regs.push(*dst);
@@ -318,48 +378,50 @@ impl Codegen {
         // For each edge (source -> target), the source register to pass for
         // each block-parameter position of `target`. Phi destination
         // parameters take their source value from the edge they came from.
-        let mut edge_source_regs: HashMap<(String, String), Vec<usize>> = HashMap::new();
+        let mut edge_source_regs: HashMap<(String, String), Vec<Value>> = HashMap::new();
         for (target, preds_list) in &preds {
             for source in preds_list {
                 let mut srcs = Vec::new();
-                for &reg in block_param_regs.get(target).cloned().unwrap_or_default().iter() {
-                    let mut src = reg;
-                                    let mut found_source = false;
+                for &reg in block_param_regs
+                    .get(target)
+                    .cloned()
+                    .unwrap_or_default()
+                    .iter()
+                {
+                    let mut src = Value::Register(reg);
+                    let mut found_source = false;
                     if let Some(phis) = phi_info.get(target) {
                         for (dst, sources) in phis {
                             if *dst == reg {
                                 for (sreg, sblock) in sources {
                                     if sblock == source {
-                                        if let Value::Register(sreg_idx) = sreg {
-                                            src = *sreg_idx;
-                                        }
-                                                        found_source = true;
+                                        // Keep the full Value: constant propagation
+                                        // may have replaced a phi source with an immediate.
+                                        src = sreg.clone();
+                                        found_source = true;
                                         break;
                                     }
                                 }
-                                                if found_source {
-                                                    break;
-                                                }
-                                            }
-                                        }
+                                if found_source {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    // If no phi source matched this edge's source block (e.g. Continue
+                    // from an arbitrary sub-block inside a loop body), default to the
+                    // back-edge source (second phi source) instead of the phi destination.
+                    if !found_source {
+                        // The phi has 2 sources: [0] = parent initial value, [1] = back-edge value
+                        // Use back-edge source for Continue edges from inside the loop body.
+                        if let Some(phis) = phi_info.get(target) {
+                            for (dst, sources) in phis {
+                                if *dst == reg {
+                                    if let Some((sreg, _)) = sources.get(1) {
+                                        src = sreg.clone();
                                     }
-                                    // If no phi source matched this edge's source block (e.g. Continue
-                                    // from an arbitrary sub-block inside a loop body), default to the
-                                    // back-edge source (second phi source) instead of the phi destination,
-                                    // which would otherwise get zeroed by value_to_crane.
-                                    if !found_source {
-                                        // The phi has 2 sources: [0] = parent initial value, [1] = back-edge value
-                                        // Use back-edge source for Continue edges from inside the loop body.
-                                        if let Some(phis) = phi_info.get(target) {
-                                            for (dst, sources) in phis {
-                                                if *dst == reg {
-                                                    if let Some((back_sreg, _)) = sources.get(1) {
-                                                        if let Value::Register(sreg_idx) = back_sreg {
-                                                            src = *sreg_idx;
-                                                        }
-                                                    }
-                                                    break;
-                                                }
+                                    break;
+                                }
                             }
                         }
                     }
@@ -403,7 +465,10 @@ impl Codegen {
             // Define live-in registers from their block parameters (SSA phi
             // inputs) so cross-block reads see the value from the edge taken.
             let regs = block_param_regs.get(block_id).cloned().unwrap_or_default();
-            let params = block_param_values.get(block_id).cloned().unwrap_or_default();
+            let params = block_param_values
+                .get(block_id)
+                .cloned()
+                .unwrap_or_default();
 
             let mut defined: HashSet<u32> = entry_defined.clone();
             for (reg, &param) in regs.iter().zip(params.iter()) {
@@ -416,7 +481,13 @@ impl Codegen {
             }
 
             for inst in &block.insts {
-                emit_inst(&mut builder, &mut declared, &mut defined, &call_funcs, inst)?;
+                if let Err(e) =
+                    emit_inst(&mut builder, &mut declared, &mut defined, &call_funcs, inst)
+                {
+                    return Err(CodegenError {
+                        message: format!("{} (block {}, inst {:?})", e.message, block_id, inst),
+                    });
+                }
             }
 
             match &block.terminator {
@@ -482,7 +553,13 @@ impl Codegen {
                     then_target,
                     else_target,
                 }) => {
-                    let c = value_to_crane(&mut builder, &mut declared, &mut defined, cond)?;
+                    let c = value_to_crane(&mut builder, &mut declared, &mut defined, cond)
+                        .map_err(|e| CodegenError {
+                            message: format!(
+                                "{} (block {}, JumpIf cond {:?})",
+                                e.message, block_id, cond
+                            ),
+                        })?;
                     let zero = builder.ins().iconst(types::I64, 0);
                     let nil_tag = builder.ins().iconst(types::I64, TAG_NIL as i64);
                     let false_tag = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
@@ -676,6 +753,34 @@ fn emit_inst(
             store_var(builder, declared, defined, dst, val);
             Ok(dst.clone())
         }
+        Inst::And { dst, lhs, rhs } => {
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
+            let zero = builder.ins().iconst(types::I64, 0);
+            let false_tag = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
+            let t = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
+            let eq_zero = builder.ins().icmp(IntCC::Equal, l, zero);
+            let eq_false_tag = builder.ins().icmp(IntCC::Equal, l, false_tag);
+            // If l == 0 → false; else if l == TAG_BOOL_FALSE → false; else → rhs
+            let sel1 = builder.ins().select(eq_zero, t, r);
+            let val = builder.ins().select(eq_false_tag, t, sel1);
+            store_var(builder, declared, defined, dst, val);
+            Ok(dst.clone())
+        }
+        Inst::Or { dst, lhs, rhs } => {
+            let l = value_to_crane(builder, declared, defined, lhs)?;
+            let r = value_to_crane(builder, declared, defined, rhs)?;
+            let zero = builder.ins().iconst(types::I64, 0);
+            let false_tag = builder.ins().iconst(types::I64, TAG_BOOL_FALSE as i64);
+            let t = builder.ins().iconst(types::I64, TAG_BOOL_TRUE as i64);
+            let eq_zero = builder.ins().icmp(IntCC::Equal, l, zero);
+            let eq_false_tag = builder.ins().icmp(IntCC::Equal, l, false_tag);
+            // If l != 0 and l != TAG_BOOL_FALSE → true; else → rhs
+            let sel1 = builder.ins().select(eq_zero, r, t);
+            let val = builder.ins().select(eq_false_tag, r, sel1);
+            store_var(builder, declared, defined, dst, val);
+            Ok(dst.clone())
+        }
         Inst::Lt { dst, lhs, rhs } => {
             let l = value_to_crane(builder, declared, defined, lhs)?;
             let r = value_to_crane(builder, declared, defined, rhs)?;
@@ -833,27 +938,19 @@ fn emit_inst(
 
 fn value_to_crane(
     builder: &mut FunctionBuilder,
-    declared: &mut HashSet<u32>,
+    _declared: &mut HashSet<u32>,
     defined: &mut HashSet<u32>,
     value: &Value,
 ) -> CodegenResult<ir::Value> {
     match value {
         Value::Register(n) => {
             let n = *n as u32;
-            let var = Variable::from_u32(n);
             if !defined.contains(&n) {
-                // Register not yet def'd in this block (cross-block read).
-                // Defining it to zero keeps behavior defined instead of
-                // panicking on an uninitialized variable.
-                if !declared.contains(&n) {
-                    builder.declare_var(var, types::I64);
-                    declared.insert(n);
-                }
-                let zero = builder.ins().iconst(types::I64, 0);
-                builder.def_var(var, zero);
-                defined.insert(n);
+                return Err(CodegenError {
+                    message: format!("codegen: use of undefined register r{n}"),
+                });
             }
-            Ok(builder.use_var(var))
+            Ok(builder.use_var(Variable::from_u32(n)))
         }
         Value::Immediate(imm) => imm_to_crane(builder, imm),
         Value::Stack(offset) => Ok(builder.ins().iconst(types::I64, *offset as i64)),
@@ -1048,6 +1145,8 @@ fn inst_def_regs(inst: &Inst) -> Vec<usize> {
         | Inst::Le { dst, .. }
         | Inst::Gt { dst, .. }
         | Inst::Ge { dst, .. }
+        | Inst::And { dst, .. }
+        | Inst::Or { dst, .. }
         | Inst::Neg { dst, .. }
         | Inst::Not { dst, .. }
         | Inst::Load { dst, .. }
@@ -1096,16 +1195,13 @@ fn inst_read_regs(inst: &Inst) -> Vec<usize> {
         | Inst::Lt { lhs, rhs, .. }
         | Inst::Le { lhs, rhs, .. }
         | Inst::Gt { lhs, rhs, .. }
-        | Inst::Ge { lhs, rhs, .. } => {
-            reg_of(lhs).into_iter().chain(reg_of(rhs)).collect()
-        }
+        | Inst::Ge { lhs, rhs, .. }
+        | Inst::And { lhs, rhs, .. }
+        | Inst::Or { lhs, rhs, .. } => reg_of(lhs).into_iter().chain(reg_of(rhs)).collect(),
         Inst::Neg { src, .. } | Inst::Not { src, .. } => reg_of(src),
         Inst::Load { src, .. } => reg_of(src),
         Inst::Store { src, dst, .. } => reg_of(src).into_iter().chain(reg_of(dst)).collect(),
-        Inst::Call { args, dst: _, .. } => args
-            .iter()
-            .flat_map(reg_of)
-            .collect(),
+        Inst::Call { args, .. } => args.iter().flat_map(reg_of).collect(),
         Inst::JumpIfFalse { cond, .. } | Inst::JumpIfTrue { cond, .. } => reg_of(cond),
         Inst::Bind { src, .. } => reg_of(src),
         Inst::LoadLocal { .. } => Vec::new(),
@@ -1128,7 +1224,6 @@ fn reg_of(value: &Value) -> Vec<usize> {
     }
 }
 
-
 /// Compute the block-call argument values to pass from `source_block` to
 /// `target`: one value per block-parameter register of `target`, in order.
 /// For a phi destination parameter, the value passed is the phi's source
@@ -1140,16 +1235,21 @@ fn block_call_args(
     defined: &mut HashSet<u32>,
     target: &str,
     source_block: &str,
-    edge_source_regs: &HashMap<(String, String), Vec<usize>>,
+    edge_source_regs: &HashMap<(String, String), Vec<Value>>,
 ) -> CodegenResult<Vec<ir::Value>> {
     let mut args = Vec::new();
-    for &src_reg in edge_source_regs
+    for src in edge_source_regs
         .get(&(source_block.to_string(), target.to_string()))
         .cloned()
         .unwrap_or_default()
         .iter()
     {
-        let val = value_to_crane(builder, declared, defined, &Value::Register(src_reg))?;
+        let val = value_to_crane(builder, declared, defined, src).map_err(|e| CodegenError {
+            message: format!(
+                "{} (edge {} -> {}, src {:?})",
+                e.message, source_block, target, src
+            ),
+        })?;
         args.push(val);
     }
     Ok(args)

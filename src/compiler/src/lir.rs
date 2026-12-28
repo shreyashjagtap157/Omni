@@ -32,6 +32,10 @@ pub enum LInst {
     Gt { dst: u32, lhs: u32, rhs: u32 },
     /// r = lhs >= rhs
     Ge { dst: u32, lhs: u32, rhs: u32 },
+    /// r = lhs && rhs
+    And { dst: u32, lhs: u32, rhs: u32 },
+    /// r = lhs || rhs
+    Or { dst: u32, lhs: u32, rhs: u32 },
     /// r = func(args...)
     Call {
         dst: u32,
@@ -337,6 +341,28 @@ fn lower_inst(inst: &crate::mir::Inst, next_reg: &mut u32) -> Result<Vec<LInst>,
             let lhs = materialize(lhs, next_reg, &mut insts)?;
             let rhs = materialize(rhs, next_reg, &mut insts)?;
             insts.push(LInst::Ge {
+                dst: reg_of(dst)?,
+                lhs,
+                rhs,
+            });
+            insts
+        }
+        crate::mir::Inst::And { dst, lhs, rhs } => {
+            let mut insts = Vec::new();
+            let lhs = materialize(lhs, next_reg, &mut insts)?;
+            let rhs = materialize(rhs, next_reg, &mut insts)?;
+            insts.push(LInst::And {
+                dst: reg_of(dst)?,
+                lhs,
+                rhs,
+            });
+            insts
+        }
+        crate::mir::Inst::Or { dst, lhs, rhs } => {
+            let mut insts = Vec::new();
+            let lhs = materialize(lhs, next_reg, &mut insts)?;
+            let rhs = materialize(rhs, next_reg, &mut insts)?;
+            insts.push(LInst::Or {
                 dst: reg_of(dst)?,
                 lhs,
                 rhs,

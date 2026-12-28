@@ -8,8 +8,15 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Serializes reference-interpreter invocations so only one `python3`
+/// process runs at a time. Spawning a python interpreter per test call
+/// concurrently under `cargo test` launches many interpreters at once and
+/// consumes large memory; this lock bounds that to a single process.
+static INTERPRETER_LOCK: Mutex<()> = Mutex::new(());
 
 /// Path to the Python reference interpreter, resolved relative to the crate root.
 fn interpreter_path() -> PathBuf {
@@ -51,6 +58,13 @@ fn run_interpreter(source: &str) -> String {
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     let temp_file = env::temp_dir().join(format!("omni_conformance_test_{n}_{safe}.omni"));
     fs::write(&temp_file, source).expect("write temp source file");
+
+    // Serialize interpreter launches: only one python process runs at a time.
+    // Recover from a poisoned lock rather than panicking, so a failure in one
+    // test does not break every later interpreter invocation.
+    let _lock = INTERPRETER_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
 
     let output = Command::new("python3")
         .arg(&exe)
@@ -172,6 +186,66 @@ fn test_not_true() {
 #[test]
 fn test_not_false() {
     assert_eq!(run_interpreter("! false"), "true");
+}
+
+// Test logical AND/OR against the reference interpreter.
+#[test]
+fn test_logical_and_true() {
+    assert_eq!(run_interpreter("true && true"), "true");
+}
+
+#[test]
+fn test_logical_and_false() {
+    assert_eq!(run_interpreter("true && false"), "false");
+}
+
+#[test]
+fn test_logical_and_false_short() {
+    assert_eq!(run_interpreter("false && true"), "false");
+}
+
+#[test]
+fn test_logical_or_true() {
+    assert_eq!(run_interpreter("true || false"), "true");
+}
+
+#[test]
+fn test_logical_or_false() {
+    assert_eq!(run_interpreter("false || false"), "false");
+}
+
+#[test]
+fn test_logical_or_true_short() {
+    assert_eq!(run_interpreter("true || true"), "true");
+}
+
+// Test logical operators with comparisons.
+#[test]
+fn test_logical_with_comparison() {
+    assert_eq!(run_interpreter("1 < 2 && 3 > 1"), "true");
+    assert_eq!(run_interpreter("1 > 2 && 3 > 1"), "false");
+    assert_eq!(run_interpreter("1 > 2 || 3 > 1"), "true");
+    assert_eq!(run_interpreter("1 > 2 || 3 < 1"), "false");
+}
+
+#[test]
+fn test_differential_logical_and() {
+    assert_compiler_matches_interpreter("print(true && true);");
+    assert_compiler_matches_interpreter("print(true && false);");
+    assert_compiler_matches_interpreter("print(false && true);");
+    assert_compiler_matches_interpreter("print(false && false);");
+    assert_compiler_matches_interpreter("print(1 < 2 && 3 > 1);");
+    assert_compiler_matches_interpreter("print(1 > 2 && 3 > 1);");
+}
+
+#[test]
+fn test_differential_logical_or() {
+    assert_compiler_matches_interpreter("print(true || true);");
+    assert_compiler_matches_interpreter("print(true || false);");
+    assert_compiler_matches_interpreter("print(false || true);");
+    assert_compiler_matches_interpreter("print(false || false);");
+    assert_compiler_matches_interpreter("print(1 > 2 || 3 > 1);");
+    assert_compiler_matches_interpreter("print(1 > 2 || 3 < 1);");
 }
 
 // Test variable binding semantics against the reference interpreter.
@@ -354,6 +428,51 @@ fn test_differential_recursion_fact() {
 }
 
 #[test]
+fn test_differential_while_preserves_preloop_bindings() {
+    assert_compiler_matches_interpreter(
+        "let base = 10;\n\
+         let i = 0;\n\
+         while i < 3 {\n\
+             let i = i + 1;\n\
+         }\n\
+         print(base + i);",
+    );
+}
+
+#[test]
+fn test_differential_nested_while() {
+    assert_compiler_matches_interpreter(
+        "let i = 0;\n\
+         let sum = 0;\n\
+         while i < 3 {\n\
+             let j = 0;\n\
+             while j < 2 {\n\
+                 let sum = sum + 1;\n\
+                 let j = j + 1;\n\
+             }\n\
+             let i = i + 1;\n\
+         }\n\
+         print(sum);",
+    );
+}
+
+#[test]
+fn test_differential_nested_if_else() {
+    assert_compiler_matches_interpreter(
+        "let x = 2;\n\
+         if x == 1 {\n\
+             print(10);\n\
+         } else {\n\
+             if x == 2 {\n\
+                 print(20);\n\
+             } else {\n\
+                 print(30);\n\
+             }\n\
+         }",
+    );
+}
+
+#[test]
 fn test_differential_comparisons() {
     assert_compiler_matches_interpreter("print(5 == 5);");
     assert_compiler_matches_interpreter("print(5 != 6);");
@@ -385,6 +504,13 @@ fn test_mod_nested() {
 fn test_mod_isolated_scope() {
     // Items inside a module do not leak into the enclosing scope.
     assert_eq!(run_interpreter(r#"mod m { let hidden = 1; } 7"#), "7.0");
+}
+
+#[test]
+fn test_array_str_join() {
+    assert_compiler_matches_interpreter(
+        r#"let a = arr_new(); let p = arr_push(a, "x"); let q = arr_push(a, "y"); print(str_join(a, ","));"#,
+    );
 }
 
 /// Cross-compilation (Stage C): `--target <triple>` compiles to a valid object

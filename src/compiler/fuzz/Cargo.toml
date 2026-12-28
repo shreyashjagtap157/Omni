@@ -1,3 +1,5 @@
+[workspace]
+
 [package]
 name = "omni-compiler-fuzz"
 version = "0.0.0"
@@ -10,6 +12,20 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 omni-compiler = { path = ".." }
+
+[[bin]]
+name = "fuzz_lexer"
+path = "fuzz_targets/fuzz_lexer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_parser"
+path = "fuzz_targets/fuzz_parser.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "fuzz_compiler"

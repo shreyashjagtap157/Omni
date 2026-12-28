@@ -12,6 +12,13 @@ src/compiler/target/
 *.rlib
 *.d
 
+# Python caches
+__pycache__/
+*.pyc
+
+# Omni package-manager build directory (.omni/target/debug/ beside manifests)
+.omni/
+
 # Cargo lockfile (optional; uncomment to commit)
 # Cargo.lock
 

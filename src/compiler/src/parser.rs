@@ -304,7 +304,37 @@ impl Parser {
 
     /// Expression parser with Pratt precedence climbing.
     fn expression(&mut self) -> Result<Expr, String> {
-        self.equality()
+        self.logical_or()
+    }
+
+    fn logical_or(&mut self) -> Result<Expr, String> {
+        let mut left = self.logical_and()?;
+        while self.match_any(&[Token::LogicalOr]) {
+            let op = self.previous();
+            let right = self.logical_and()?;
+            left = Expr::Binary {
+                left: Box::new(left),
+                op: op.token,
+                right: Box::new(right),
+                location: op.location,
+            };
+        }
+        Ok(left)
+    }
+
+    fn logical_and(&mut self) -> Result<Expr, String> {
+        let mut left = self.equality()?;
+        while self.match_any(&[Token::LogicalAnd]) {
+            let op = self.previous();
+            let right = self.equality()?;
+            left = Expr::Binary {
+                left: Box::new(left),
+                op: op.token,
+                right: Box::new(right),
+                location: op.location,
+            };
+        }
+        Ok(left)
     }
 
     fn equality(&mut self) -> Result<Expr, String> {

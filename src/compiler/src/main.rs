@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -222,6 +222,11 @@ fn main() {
         } else {
             format!("{output_path}.exe")
         };
+        // rustc resolves relative /OUT: paths against its own cwd; pin the
+        // path so the post-link --run lookup finds the executable.
+        let exe_path = std::path::absolute(Path::new(&exe_path))
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or(exe_path);
         let pid = std::process::id();
         let n = LINK_COUNTER.fetch_add(1, Ordering::Relaxed);
         let runtime_obj = env::temp_dir().join("omni_runtime_cached.obj");
@@ -241,19 +246,29 @@ fn main() {
             _ => true,
         };
         if runtime_needs_rebuild {
+            // Build to a private temp file and atomically publish it, so
+            // concurrent compiler processes never write the shared cache
+            // object mid-link.
+            let runtime_tmp = env::temp_dir().join(format!("omni_runtime_{pid}_{n}.obj"));
             let rustc = Command::new("rustc")
                 .arg("--crate-type=lib")
                 .arg("--emit=obj")
                 .arg("-o")
-                .arg(&runtime_obj)
+                .arg(&runtime_tmp)
                 .arg(&runtime_src)
                 .output()
                 .expect("failed to run rustc for runtime");
             if !rustc.status.success() {
+                let _ = fs::remove_file(&runtime_tmp);
                 eprintln!(
                     "error: failed to compile runtime: {}",
                     String::from_utf8_lossy(&rustc.stderr)
                 );
+                process::exit(1);
+            }
+            if let Err(e) = fs::rename(&runtime_tmp, &runtime_obj) {
+                let _ = fs::remove_file(&runtime_tmp);
+                eprintln!("error: cannot publish runtime object {runtime_obj:?}: {e}");
                 process::exit(1);
             }
         }
@@ -271,11 +286,10 @@ fn main() {
         let mut link = Command::new("rustc");
         // When --run is used, write the object to a temp file to avoid
         // LNK1149 (output filename matches input filename on Windows).
-        let main_obj = if run {
-            env::temp_dir().join(format!("omni_compile_main_{pid}_{n}.o"))
-        } else {
-            PathBuf::from(&output_path)
-        };
+        // Always link from a temp object: using output_path when it ends in
+        // .exe makes the linker input and /OUT collide (LNK1149) and leaves
+        // object bytes in the executable path if linking fails.
+        let main_obj = env::temp_dir().join(format!("omni_compile_main_{pid}_{n}.o"));
         // Write the object file
         fs::write(&main_obj, &bytes).unwrap_or_else(|e| {
             eprintln!("error: cannot write {main_obj:?}: {e}");
@@ -290,17 +304,24 @@ fn main() {
             link.arg(format!("-Clink-arg={}", dep_obj.display()));
         }
         let link = link.output().expect("failed to run rustc linker");
+        let _ = fs::remove_file(&wrapper);
         if !link.status.success() {
+            let _ = fs::remove_file(&main_obj);
             eprintln!(
                 "error: linking failed: {}",
                 String::from_utf8_lossy(&link.stderr)
             );
             process::exit(1);
         }
+        let _ = fs::remove_file(&main_obj);
         if run {
             let run_out = Command::new(&exe_path)
                 .output()
                 .expect("failed to run executable");
+            let _ = fs::remove_file(&main_obj);
+            if !output_path.ends_with(".exe") {
+                let _ = fs::remove_file(&exe_path);
+            }
             print!("{}", String::from_utf8_lossy(&run_out.stdout));
             eprint!("{}", String::from_utf8_lossy(&run_out.stderr));
             process::exit(run_out.status.code().unwrap_or(1));
