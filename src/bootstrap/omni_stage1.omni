@@ -696,7 +696,7 @@ fn parse_module(tokens, pos, items) {
 }
 
 fn generate_code(ast) {
-    return "";
+    return str_concat("omni_ast_v1\n", str_concat(ast, "\n"));
 }
 
 fn compile_file(in_path, out_path) {
@@ -705,7 +705,7 @@ fn compile_file(in_path, out_path) {
     let parsed = parse_module(tokens, 0, arr_new());
     let ppos = extract_pos(parsed);
     let ptext = extract_args(parsed);
-    let ir = str_concat("omni_ast_v1\n", str_concat(ptext, "\n"));
+    let ir = generate_code(ptext);
     let ok = file_write(out_path, ir);
     return ppos;
 }
