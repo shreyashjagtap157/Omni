@@ -2,6 +2,7 @@
 import ctypes
 import ctypes.wintypes
 import os
+import sys
 
 try:
     import psutil
@@ -108,7 +109,16 @@ def _enforce_cpu_affinity(core_limit):
 
 
 def enforce_resource_limits():
-    _enforce_windows_memory_limit(MEMORY_LIMIT_BYTES)
+    if sys.platform == 'win32':
+        _enforce_windows_memory_limit(MEMORY_LIMIT_BYTES)
+    else:
+        # Linux/macOS: enforce address-space limit via resource module if
+        # available; degrade gracefully otherwise (no crash).
+        try:
+            import resource
+            resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT_BYTES, MEMORY_LIMIT_BYTES))
+        except (ImportError, OSError, ValueError):
+            pass
     _enforce_cpu_affinity(CPU_CORE_LIMIT)
 
 
