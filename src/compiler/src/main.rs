@@ -321,14 +321,14 @@ fn main() {
         }
         #[cfg(not(windows))]
         {
-            // Unix linkers take plain -o/positional object args (no MSVC
-            // /OUT: or /SUBSYSTEM: flags).
+            // Unix: -o for rustc's own output; object files still go through
+            // -Clink-arg (rustc accepts a single positional input).
             link.arg("-o")
                 .arg(&exe_path)
-                .arg(&main_obj)
-                .arg(&runtime_obj);
+                .arg(format!("-Clink-arg={}", main_obj.display()))
+                .arg(format!("-Clink-arg={}", runtime_obj.display()));
             for dep_obj in &dep_objs {
-                link.arg(dep_obj);
+                link.arg(format!("-Clink-arg={}", dep_obj.display()));
             }
         }
         let link = link.output().expect("failed to run rustc linker");
