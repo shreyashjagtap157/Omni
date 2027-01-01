@@ -1049,6 +1049,9 @@ impl MirBuilder {
                         "tcp_connect" => Some("omni_tcp_connect"),
                         "tcp_send" => Some("omni_tcp_send"),
                         "tcp_recv" => Some("omni_tcp_recv"),
+                        "string_builder_new" => Some("omni_string_builder_new"),
+                        "string_builder_append" => Some("omni_string_builder_append"),
+                        "string_builder_to_string" => Some("omni_string_builder_to_string"),
                         _ => None,
                     };
                     if let Some(func) = builtin_func {

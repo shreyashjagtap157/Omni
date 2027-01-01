@@ -950,6 +950,73 @@ pub extern "C" fn omni_channel_recv(handle: i64) -> i64 {
     TAG_NIL as i64
 }
 
+/// Tag for StringBuilder heap objects.
+const TAG_STRING_BUILDER: u64 = 0x7FF4_0000_0000_0000;
+
+/// StringBuilder heap storage: each entry is a String being built.
+static STRING_BUILDERS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+
+fn string_builders_lock() -> MutexGuard<'static, Vec<String>> {
+    STRING_BUILDERS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .expect("string builders lock poisoned")
+}
+
+/// Check if a value is a StringBuilder.
+fn is_string_builder(bits: u64) -> bool {
+    (bits & 0xFFFF_0000_0000_0000) == TAG_STRING_BUILDER
+}
+
+/// Get the StringBuilder's inner String.
+fn get_string_builder(bits: u64) -> String {
+    let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+    string_builders_lock()
+        .get(idx)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Get a mutable reference to a StringBuilder's inner String.
+fn get_string_builder_mut(bits: u64) -> Option<String> {
+    let idx = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+    string_builders_lock().get_mut(idx).cloned()
+}
+
+/// Create a new empty StringBuilder.
+#[no_mangle]
+pub extern "C" fn omni_string_builder_new() -> i64 {
+    let mut builders = string_builders_lock();
+    let idx = builders.len() as u64;
+    builders.push(String::new());
+    (TAG_STRING_BUILDER | idx) as i64
+}
+
+/// Append a string value to a StringBuilder.
+#[no_mangle]
+pub extern "C" fn omni_string_builder_append(builder: i64, value: i64) -> i64 {
+    let bits = value as u64;
+    let text = value_to_string(bits);
+    let mut builders = string_builders_lock();
+    let idx = (builder as u64 & 0x0000_FFFF_FFFF_FFFF) as usize;
+    if let Some(builder_str) = builders.get_mut(idx as usize) {
+        builder_str.push_str(&text);
+    }
+    builder
+}
+
+/// Finalize a StringBuilder and return the resulting string as a heap string.
+#[no_mangle]
+pub extern "C" fn omni_string_builder_to_string(builder: i64) -> i64 {
+    let idx = (builder as u64 & 0x0000_FFFF_FFFF_FFFF) as usize;
+    let mut builders = string_builders_lock();
+    if let Some(s) = builders.get_mut(idx) {
+        let text = std::mem::take(s);
+        return alloc_heap_string(text);
+    }
+    alloc_heap_string(String::new())
+}
+
 static ITERATORS: OnceLock<Mutex<Vec<(Vec<i64>, usize)>>> = OnceLock::new();
 
 #[no_mangle]

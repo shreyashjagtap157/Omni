@@ -3,11 +3,16 @@
 // Token line format: TYPE\tVALUE\tLINE\tCOL
 
 fn emit_tok(ttype, value, line, col) {
-    let t = str_concat(ttype, "\t");
-    let v = str_concat(t, str_concat(value, "\t"));
-    let l = str_concat(v, str_concat(str(line), "\t"));
-    let c = str_concat(l, str_concat(str(col), "\n"));
-    return c;
+    let builder = sb_new();
+    let _ = sb_append(builder, ttype);
+    let _ = sb_append(builder, "\t");
+    let _ = sb_append(builder, value);
+    let _ = sb_append(builder, "\t");
+    let _ = sb_append(builder, str(line));
+    let _ = sb_append(builder, "\t");
+    let _ = sb_append(builder, str(col));
+    let _ = sb_append(builder, "\n");
+    return sb_to_string(builder);
 }
 
 fn lex_char(src, i, line, col) {
@@ -248,7 +253,11 @@ fn parse_digits(s, i, n, acc) {
 }
 
 fn enc(pos, text) {
-    return str_concat(str(pos), str_concat("|", text));
+    let builder = sb_new();
+    let _ = sb_append(builder, str(pos));
+    let _ = sb_append(builder, "|");
+    let _ = sb_append(builder, text);
+    return sb_to_string(builder);
 }
 
 fn extract_pos(encoded) {
@@ -277,30 +286,57 @@ fn extract_args(encoded) {
 // this before applying Omni string-literal unescaping.
 fn escape_ir(s) {
     let n = len(s);
-    let out = "";
+    let builder = sb_new();
     let i = 0.0;
     while i < n {
         let c = str_slice(s, i, i + 1.0);
         if str_contains("\\", c) {
-            let out = str_concat(out, "\\\\");
+            let _ = sb_append(builder, "\\\\");
         } else {
             if str_contains("(", c) {
-                let out = str_concat(out, "\\(");
+                let _ = sb_append(builder, "\\(");
             } else {
                 if str_contains(")", c) {
-                    let out = str_concat(out, "\\)");
+                    let _ = sb_append(builder, "\\)");
                 } else {
                     if str_contains(",", c) {
-                        let out = str_concat(out, "\\,");
+                        let _ = sb_append(builder, "\\,");
                     } else {
-                        let out = str_concat(out, c);
+                        let _ = sb_append(builder, c);
                     }
                 }
             }
         }
         let i = i + 1.0;
     }
-    return out;
+    return sb_to_string(builder);
+}
+
+// StringBuilder helper functions for efficient string building.
+// These use the runtime's StringBuilder to avoid O(n²) string cloning.
+fn sb_new() {
+    return string_builder_new();
+}
+
+fn sb_append(builder, value) {
+    return string_builder_append(builder, value);
+}
+
+fn sb_to_string(builder) {
+    return string_builder_to_string(builder);
+}
+
+// Helper to build a string with multiple appends efficiently.
+fn sb_build(parts) {
+    let builder = sb_new();
+    let n = len(parts);
+    let i = 0.0;
+    while i < n {
+        let part = arr_get(parts, i);
+        let _ = sb_append(builder, part);
+        let i = i + 1.0;
+    }
+    return sb_to_string(builder);
 }
 
 fn parse_primary(tokens, pos, depth) {
@@ -367,7 +403,12 @@ fn parse_call_args(tokens, pos, acc, depth) {
     if len(acc) == 0.0 {
         return parse_call_args_after_arg(tokens, apos, atext, depth + 1.0);
     }
-    return parse_call_args_after_arg(tokens, apos, str_concat(acc, str_concat(",", atext)), depth + 1.0);
+    let builder = sb_new();
+    let _ = sb_append(builder, acc);
+    let _ = sb_append(builder, ",");
+    let _ = sb_append(builder, atext);
+    let new_acc = sb_to_string(builder);
+    return parse_call_args_after_arg(tokens, apos, new_acc, depth + 1.0);
 }
 
 fn parse_call_args_after_arg(tokens, apos, new_acc, depth) {
@@ -487,7 +528,15 @@ fn parse_binop_loop(tokens, left, min_prec, depth) {
     let rpos = extract_pos(right);
     let ltext = extract_args(left);
     let rtext = extract_args(right);
-    let bin = str_concat("BINOP(", str_concat(oper, str_concat(",", str_concat(ltext, str_concat(",", str_concat(rtext, ")"))))));
+    let builder = sb_new();
+    let _ = sb_append(builder, "BINOP(");
+    let _ = sb_append(builder, oper);
+    let _ = sb_append(builder, ",");
+    let _ = sb_append(builder, ltext);
+    let _ = sb_append(builder, ",");
+    let _ = sb_append(builder, rtext);
+    let _ = sb_append(builder, ")");
+    let bin = sb_to_string(builder);
     return parse_binop_loop(tokens, enc(rpos, bin), min_prec, depth + 1.0);
 }
 
@@ -511,7 +560,13 @@ fn parse_let(tokens, pos, depth) {
         let sval = token_value_at(tokens, vpos);
         if str_contains(sval, ";") {
             let after = next_token_pos(tokens, vpos);
-            return enc(after, str_concat("LET(", str_concat(name, str_concat(",", str_concat(vtext, ")")))));
+            let builder = sb_new();
+            let _ = sb_append(builder, "LET(");
+            let _ = sb_append(builder, name);
+            let _ = sb_append(builder, ",");
+            let _ = sb_append(builder, vtext);
+            let _ = sb_append(builder, ")");
+            return enc(after, sb_to_string(builder));
         }
     }
     return enc(vpos, "ERROR(expect ;)");
@@ -525,7 +580,13 @@ fn parse_while(tokens, pos, depth) {
     let body = parse_block(tokens, cpos);
     let bpos = extract_pos(body);
     let btext = extract_args(body);
-    return enc(bpos, str_concat("WHILE(", str_concat(ctext, str_concat(",", str_concat(btext, ")")))));
+    let builder = sb_new();
+    let _ = sb_append(builder, "WHILE(");
+    let _ = sb_append(builder, ctext);
+    let _ = sb_append(builder, ",");
+    let _ = sb_append(builder, btext);
+    let _ = sb_append(builder, ")");
+    return enc(bpos, sb_to_string(builder));
 }
 
 fn parse_if(tokens, pos, depth) {
@@ -548,18 +609,34 @@ fn parse_if(tokens, pos, depth) {
                     let else_if = parse_if(tokens, else_start, depth + 1.0);
                     let epos = extract_pos(else_if);
                     let etext = extract_args(else_if);
-                    let inner = str_concat(ctext, str_concat(",", str_concat(ttext, str_concat(",", etext))));
+                    let builder = sb_new();
+                    let _ = sb_append(builder, ctext);
+                    let _ = sb_append(builder, ",");
+                    let _ = sb_append(builder, ttext);
+                    let _ = sb_append(builder, ",");
+                    let _ = sb_append(builder, etext);
+                    let inner = sb_to_string(builder);
                     return enc(epos, str_concat("IF(", str_concat(inner, ")")));
                 }
             }
             let else_block = parse_block(tokens, else_start);
             let epos = extract_pos(else_block);
             let etext = extract_args(else_block);
-            let inner = str_concat(ctext, str_concat(",", str_concat(ttext, str_concat(",", etext))));
+            let builder = sb_new();
+            let _ = sb_append(builder, ctext);
+            let _ = sb_append(builder, ",");
+            let _ = sb_append(builder, ttext);
+            let _ = sb_append(builder, ",");
+            let _ = sb_append(builder, etext);
+            let inner = sb_to_string(builder);
             return enc(epos, str_concat("IF(", str_concat(inner, ")")));
         }
     }
-    let inner = str_concat(ctext, str_concat(",", ttext));
+    let builder = sb_new();
+    let _ = sb_append(builder, ctext);
+    let _ = sb_append(builder, ",");
+    let _ = sb_append(builder, ttext);
+    let inner = sb_to_string(builder);
     return enc(tpos, str_concat("IF(", str_concat(inner, ")")));
 }
 
@@ -581,7 +658,11 @@ fn parse_statement(tokens, pos, depth) {
                 let cval = token_value_at(tokens, epos);
                 if str_contains(cval, ";") {
                     let cpos = next_token_pos(tokens, epos);
-                    return enc(cpos, str_concat("RETURN(", str_concat(etext, ")")));
+                    let builder = sb_new();
+                    let _ = sb_append(builder, "RETURN(");
+                    let _ = sb_append(builder, etext);
+                    let _ = sb_append(builder, ")");
+                    return enc(cpos, sb_to_string(builder));
                 }
             }
             return enc(epos, "ERROR(expect ;)");
@@ -605,7 +686,11 @@ fn parse_statement(tokens, pos, depth) {
         let cval = token_value_at(tokens, epos);
         if str_contains(cval, ";") {
             let cpos = next_token_pos(tokens, epos);
-            return enc(cpos, str_concat("EXPR(", str_concat(etext, ")")));
+            let builder = sb_new();
+            let _ = sb_append(builder, "EXPR(");
+            let _ = sb_append(builder, etext);
+            let _ = sb_append(builder, ")");
+            return enc(cpos, sb_to_string(builder));
         }
     }
     return enc(epos, "ERROR(bad stmt)");
@@ -616,10 +701,18 @@ fn parse_block(tokens, pos) {
     if str_contains(ctype, "OP1") {
         let op_val = token_value_at(tokens, pos);
         if !str_contains(op_val, "{") {
-            return enc(pos, str_concat("ERROR(", str_concat("expect {", ")")));
+            let builder = sb_new();
+            let _ = sb_append(builder, "ERROR(");
+            let _ = sb_append(builder, "expect {");
+            let _ = sb_append(builder, ")");
+            return enc(pos, sb_to_string(builder));
         }
     } else {
-        return enc(pos, str_concat("ERROR(", str_concat("expect {", ")")));
+        let builder = sb_new();
+        let _ = sb_append(builder, "ERROR(");
+        let _ = sb_append(builder, "expect {");
+        let _ = sb_append(builder, ")");
+        return enc(pos, sb_to_string(builder));
     }
     let np = next_token_pos(tokens, pos);
     return parse_block_stmts(tokens, np, arr_new(), 0.0);
@@ -627,14 +720,22 @@ fn parse_block(tokens, pos) {
 
 fn parse_block_stmts(tokens, pos, stmts, depth) {
     if depth > 500.0 {
-        return enc(pos, str_concat("ERROR(", str_concat("depth", ")")));
+        let builder = sb_new();
+        let _ = sb_append(builder, "ERROR(");
+        let _ = sb_append(builder, "depth");
+        let _ = sb_append(builder, ")");
+        return enc(pos, sb_to_string(builder));
     }
     let ctype = token_type_at(tokens, pos);
     if str_contains(ctype, "OP1") {
         let op_val = token_value_at(tokens, pos);
         if str_contains(op_val, "}") {
             let cpos = next_token_pos(tokens, pos);
-            return enc(cpos, str_concat("BLOCK(", str_concat(str_join(stmts, "\n  "), ")")));
+            let builder = sb_new();
+            let _ = sb_append(builder, "BLOCK(");
+            let _ = sb_append(builder, str_join(stmts, "\n  "));
+            let _ = sb_append(builder, ")");
+            return enc(cpos, sb_to_string(builder));
         }
     }
     let stmt = parse_statement(tokens, pos, depth + 1.0);
@@ -643,7 +744,13 @@ fn parse_block_stmts(tokens, pos, stmts, depth) {
     if spos == pos {
         let badt = token_type_at(tokens, pos);
         let badv = token_value_at(tokens, pos);
-        let err = str_concat("ERROR(stuck ", str_concat(badt, str_concat(":", str_concat(badv, ")"))));
+        let builder = sb_new();
+        let _ = sb_append(builder, "ERROR(stuck ");
+        let _ = sb_append(builder, badt);
+        let _ = sb_append(builder, ":");
+        let _ = sb_append(builder, badv);
+        let _ = sb_append(builder, ")");
+        let err = sb_to_string(builder);
         let pushed = arr_push(stmts, err);
         return parse_block_stmts(tokens, next_token_pos(tokens, pos), stmts, depth + 1.0);
     }
@@ -667,19 +774,37 @@ fn parse_params(tokens, pos, acc) {
         if str_contains(ctype2, "OP1") {
             let op_val2 = token_value_at(tokens, np);
             if str_contains(op_val2, ",") {
-                return parse_params(tokens, next_token_pos(tokens, np), str_concat(acc, str_concat(",", name)));
+                let builder = sb_new();
+                let _ = sb_append(builder, acc);
+                let _ = sb_append(builder, ",");
+                let _ = sb_append(builder, name);
+                let new_acc = sb_to_string(builder);
+                return parse_params(tokens, next_token_pos(tokens, np), new_acc);
             }
         }
-        return enc(next_token_pos(tokens, np), str_concat(acc, str_concat(",", name)));
+        let builder = sb_new();
+        let _ = sb_append(builder, acc);
+        let _ = sb_append(builder, ",");
+        let _ = sb_append(builder, name);
+        let new_acc = sb_to_string(builder);
+        return enc(next_token_pos(tokens, np), new_acc);
     }
-    return enc(pos, str_concat("ERROR(", str_concat("expect param", ")")));
+    let builder = sb_new();
+    let _ = sb_append(builder, "ERROR(");
+    let _ = sb_append(builder, "expect param");
+    let _ = sb_append(builder, ")");
+    return enc(pos, sb_to_string(builder));
 }
 
 fn parse_fn(tokens, pos) {
     let np = next_token_pos(tokens, pos);
     let ntype = token_type_at(tokens, np);
     if !str_contains(ntype, "IDENT") {
-        return enc(np, str_concat("ERROR(", str_concat("expect fn name", ")")));
+        let builder = sb_new();
+        let _ = sb_append(builder, "ERROR(");
+        let _ = sb_append(builder, "expect fn name");
+        let _ = sb_append(builder, ")");
+        return enc(np, sb_to_string(builder));
     }
     let fname = token_value_at(tokens, np);
     let np2 = next_token_pos(tokens, np);
@@ -687,10 +812,18 @@ fn parse_fn(tokens, pos) {
     if str_contains(ctype, "OP1") {
         let op_val = token_value_at(tokens, np2);
         if !str_contains(op_val, "(") {
-            return enc(np2, str_concat("ERROR(", str_concat("expect (", ")")));
+            let builder = sb_new();
+            let _ = sb_append(builder, "ERROR(");
+            let _ = sb_append(builder, "expect (");
+            let _ = sb_append(builder, ")");
+            return enc(np2, sb_to_string(builder));
         }
     } else {
-        return enc(np2, str_concat("ERROR(", str_concat("expect (", ")")));
+        let builder = sb_new();
+        let _ = sb_append(builder, "ERROR(");
+        let _ = sb_append(builder, "expect (");
+        let _ = sb_append(builder, ")");
+        return enc(np2, sb_to_string(builder));
     }
     let np3 = next_token_pos(tokens, np2);
     let params = parse_params(tokens, np3, "");
@@ -700,21 +833,40 @@ fn parse_fn(tokens, pos) {
     if str_contains(btype, "OP1") {
         let op_val = token_value_at(tokens, ppos);
         if !str_contains(op_val, "{") {
-            return enc(ppos, str_concat("ERROR(", str_concat("expect {", ")")));
+            let builder = sb_new();
+            let _ = sb_append(builder, "ERROR(");
+            let _ = sb_append(builder, "expect {");
+            let _ = sb_append(builder, ")");
+            return enc(ppos, sb_to_string(builder));
         }
     } else {
-        return enc(ppos, str_concat("ERROR(", str_concat("expect {", ")")));
+        let builder = sb_new();
+        let _ = sb_append(builder, "ERROR(");
+        let _ = sb_append(builder, "expect {");
+        let _ = sb_append(builder, ")");
+        return enc(ppos, sb_to_string(builder));
     }
     let block = parse_block(tokens, ppos);
     let bpos = extract_pos(block);
     let btext = extract_args(block);
-    let fn_text = str_concat("FN(", str_concat(fname, str_concat(ptext, str_concat(")", str_concat("\n", btext)))));
+    let builder = sb_new();
+    let _ = sb_append(builder, "FN(");
+    let _ = sb_append(builder, fname);
+    let _ = sb_append(builder, ptext);
+    let _ = sb_append(builder, ")");
+    let _ = sb_append(builder, "\n");
+    let _ = sb_append(builder, btext);
+    let fn_text = sb_to_string(builder);
     return enc(bpos, fn_text);
 }
 
 fn parse_module(tokens, pos, items) {
     if is_eof(tokens, pos) {
-        return enc(pos, str_concat("MODULE(", str_concat(str_join(items, "\n"), ")")));
+        let builder = sb_new();
+        let _ = sb_append(builder, "MODULE(");
+        let _ = sb_append(builder, str_join(items, "\n"));
+        let _ = sb_append(builder, ")");
+        return enc(pos, sb_to_string(builder));
     }
     let ttype = token_type_at(tokens, pos);
     if str_contains(ttype, "KEYWORD") {
@@ -732,7 +884,13 @@ fn parse_module(tokens, pos, items) {
     if spos == pos {
         let badt = token_type_at(tokens, pos);
         let badv = token_value_at(tokens, pos);
-        let err = str_concat("ERROR(stuck ", str_concat(badt, str_concat(":", str_concat(badv, ")"))));
+        let builder = sb_new();
+        let _ = sb_append(builder, "ERROR(stuck ");
+        let _ = sb_append(builder, badt);
+        let _ = sb_append(builder, ":");
+        let _ = sb_append(builder, badv);
+        let _ = sb_append(builder, ")");
+        let err = sb_to_string(builder);
         let pushed = arr_push(items, err);
         return parse_module(tokens, next_token_pos(tokens, pos), items);
     }
@@ -755,7 +913,11 @@ fn parse_module(tokens, pos, items) {
 // emitter.
 
 fn generate_code(ast) {
-    return str_concat("omni_quad_v1\n", str_concat(ast, "\n"));
+    let builder = sb_new();
+    let _ = sb_append(builder, "omni_quad_v1\n");
+    let _ = sb_append(builder, ast);
+    let _ = sb_append(builder, "\n");
+    return sb_to_string(builder);
 }
 
 fn compile_file(in_path, out_path) {
@@ -769,5 +931,5 @@ fn compile_file(in_path, out_path) {
     return ppos;
 }
 
-let count = compile_file("target/min_test.omni", "target/stage2_ir.txt");
+let count = compile_file("src/bootstrap/omni_stage1.omni", "target/stage2_ir.txt");
 
