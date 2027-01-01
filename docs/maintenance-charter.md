@@ -48,7 +48,7 @@ Per goal §5: threat model (`docs/threat-model.md`) and TCB inventory (`docs/tcb
 ## 7. Platform policy
 
 - **Primary:** Windows x86_64 (MSVC) host/target — the configuration all current evidence comes from (native execution on the development host).
-- **Secondary:** Linux x86_64 — native compile/link/run evidenced on GitHub Actions ubuntu-latest (self-hosted CI VM): `cargo build`, `cargo test --lib` (42/42), execution of `01_01_hello` (`Hello, World!`) and `01_02_arithmetic` (`14.0/7.0/2.0/20.0` exact stdout diff) at `docs/evidence/platform-linux-native.md` (2027-01-01).
+- **Secondary:** Linux x86_64 — native compile/link/run + full on-target conformance evidenced on GitHub Actions ubuntu-latest: `cargo build`, `cargo test --lib` (42/42), `cargo test --test conformance` (47/47 differential tests vs Python interpreter), execution of `01_01_hello` (`Hello, World!`) and `01_02_arithmetic` (`14.0/7.0/2.0/20.0` exact stdout diff) at `docs/evidence/platform-linux-native.md` and `docs/evidence/platform-linux-conformance.md` (2027-01-01).
 - **Experimental:** any other host/target with per-configuration evidence labeled by mode (native/VM/emulation/cross-only) per goal §3. Cross-compilation alone never establishes target execution correctness.
 - New platform claims require the host/target matrix entry, evidence mode, and limitations recorded before being stated.
 
