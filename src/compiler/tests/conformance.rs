@@ -36,12 +36,17 @@ fn interpreter_path() -> PathBuf {
 /// emits binaries when run from the workspace root.
 fn compiler_path() -> PathBuf {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let exe_suffix = if cfg!(target_os = "windows") {
+        ".exe"
+    } else {
+        ""
+    };
     manifest_dir
         .join("..")
         .join("..")
         .join("target")
         .join("debug")
-        .join("omni-compile.exe")
+        .join(format!("omni-compile{exe_suffix}"))
 }
 
 /// Run the Python reference interpreter on `source` and return its stdout.
