@@ -10,10 +10,10 @@ fn emit_tok(ttype, value, line, col) {
     return c;
 }
 
-fn lex_char(src, i, line, col, out) {
+fn lex_char(src, i, line, col) {
     let n = len(src);
-    while i < n {
-        let ch = str_slice(src, i, i + 1.0);
+    let out = arr_new();
+    while i < n {        let ch = str_slice(src, i, i + 1.0);
         let ws_check = str_contains(" \t\r\n", ch);
         if ws_check {
             if str_contains("\n", ch) {
@@ -199,7 +199,7 @@ fn find_char(src, start, target) {
         if str_contains(target, ch) {
             return i;
         }
-        let i = i + 1;
+        let i = i + 1.0;
     }
     return -1.0;
 }
@@ -218,11 +218,20 @@ fn token_value_at(tokens, pos) {
 
 fn next_token_pos(tokens, pos) {
     let nl = find_char(tokens, pos, "\n");
+    if nl == -1.0 {
+        return len(tokens);
+    }
     return nl + 1.0;
 }
 
 fn is_eof(tokens, pos) {
+    if pos >= len(tokens) {
+        return true;
+    }
     let ttype = token_type_at(tokens, pos);
+    if ttype == "" {
+        return true;
+    }
     return str_contains(ttype, "EOF");
 }
 
@@ -251,11 +260,47 @@ fn extract_pos(encoded) {
 }
 
 fn extract_args(encoded) {
-    let pipe = find_char(encoded, 0, "|");
-    if pipe == -1.0 {
-        return "";
+    let i = 0.0;
+    let n = len(encoded);
+    while i < n {
+        let ch = str_slice(encoded, i, i + 1.0);
+        if str_contains("|", ch) {
+            return str_slice(encoded, i + 1.0, n);
+        }
+        let i = i + 1.0;
     }
-    return str_slice(encoded, pipe + 1.0, len(encoded));
+    return "";
+}
+// Transport-escape string contents for the s-expression IR so that parens
+// and commas inside a string literal cannot be mistaken for IR structure.
+// Encoding: backslash doubled; ( ) , prefixed with a backslash. ir.rs reverses
+// this before applying Omni string-literal unescaping.
+fn escape_ir(s) {
+    let n = len(s);
+    let out = "";
+    let i = 0.0;
+    while i < n {
+        let c = str_slice(s, i, i + 1.0);
+        if str_contains("\\", c) {
+            let out = str_concat(out, "\\\\");
+        } else {
+            if str_contains("(", c) {
+                let out = str_concat(out, "\\(");
+            } else {
+                if str_contains(")", c) {
+                    let out = str_concat(out, "\\)");
+                } else {
+                    if str_contains(",", c) {
+                        let out = str_concat(out, "\\,");
+                    } else {
+                        let out = str_concat(out, c);
+                    }
+                }
+            }
+        }
+        let i = i + 1.0;
+    }
+    return out;
 }
 
 fn parse_primary(tokens, pos, depth) {
@@ -270,7 +315,8 @@ fn parse_primary(tokens, pos, depth) {
         return enc(np, str_concat("FLOAT(", str_concat(tval, ")")));
     }
     if str_contains(ttype, "STRING") {
-        return enc(np, str_concat("STRING(", str_concat(tval, ")")));
+        let escaped = escape_ir(tval);
+        return enc(np, str_concat("STRING(", str_concat(escaped, ")")));
     }
     if str_contains(ttype, "IDENT") {
         let ntype = token_type_at(tokens, np);
@@ -695,6 +741,7 @@ fn parse_module(tokens, pos, items) {
     return parse_module(tokens, spos, items);
 }
 
+
 // ---- Quadruple IR emitter ----
 // Converts encoded AST text into deterministic quadruple IR text.
 // Format: omni_quad_v1 header followed by the encoded AST (which is already
@@ -713,7 +760,7 @@ fn generate_code(ast) {
 
 fn compile_file(in_path, out_path) {
     let src = file_read(in_path);
-    let tokens = lex_char(src, 0, 1, 1, arr_new());
+    let tokens = lex_char(src, 0, 1, 1);
     let parsed = parse_module(tokens, 0, arr_new());
     let ppos = extract_pos(parsed);
     let ptext = extract_args(parsed);
@@ -723,5 +770,4 @@ fn compile_file(in_path, out_path) {
 }
 
 let count = compile_file("target/min_test.omni", "target/stage2_ir.txt");
-print(count);
 

@@ -1,6 +1,6 @@
 //! Omni compiler CLI entry point.
 //!
-//! Usage: omni-compile <input.omni> [output.o]
+//! Usage: omni-compile <input.omni> [output.o] [--profile] [--run] [--pkg <manifest>] [--ir]
 
 use std::collections::HashMap;
 use std::env;
@@ -42,6 +42,7 @@ fn main() {
 
     let mut profile = false;
     let mut run = false;
+    let mut ir_mode = false;
     let mut pkg_manifest: Option<PathBuf> = None;
     let mut target: Option<Triple> = None;
     let mut input_path = None;
@@ -51,6 +52,7 @@ fn main() {
         match arg.as_str() {
             "--profile" => profile = true,
             "--run" => run = true,
+            "--ir" => ir_mode = true,
             "--target" => {
                 let next = args_iter.next().unwrap_or_else(|| {
                     eprintln!("error: --target requires a target triple");
@@ -138,13 +140,24 @@ fn main() {
         }
     }
 
-    let source = fs::read_to_string(&input_path).unwrap_or_else(|e| {
+    let source_bytes = fs::read(&input_path).unwrap_or_else(|e| {
         eprintln!("error: cannot read {input_path}: {e}");
         process::exit(1);
     });
 
     // Codegen -> object file (runs lex → parse → typecheck → MIR → optimize → optional profile → codegen)
-    let bytes = compile_to_object(&source, true, profile, target);
+    // When --ir is given, the input is Stage 1's `omni_quad_v1` IR text and is
+    // compiled directly via ir::compile_ir (skipping lex/parse/type-check).
+    let source_str = String::from_utf8_lossy(&source_bytes);
+    let bytes = if ir_mode {
+        omni_compiler::ir::compile_ir(source_bytes.as_slice(), target, true, profile)
+            .unwrap_or_else(|e| {
+                eprintln!("error: {}", e.message);
+                process::exit(1);
+            })
+    } else {
+        compile_to_object(&source_str, true, profile, target)
+    };
 
     // Always write the object file to disk so callers can use it even
     // without linking or --run.

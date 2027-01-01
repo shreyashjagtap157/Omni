@@ -5,6 +5,7 @@
 
 pub mod codegen;
 pub mod dwarf;
+pub mod ir;
 pub mod lir;
 pub mod mir;
 pub mod package;

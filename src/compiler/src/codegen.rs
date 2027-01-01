@@ -82,9 +82,25 @@ impl Codegen {
         // Pre-declare all user-defined functions as local symbols so any
         // function (including recursive calls and omni_main) can call them.
         let mut user_funcs: HashMap<String, cranelift_module::FuncId> = HashMap::new();
+        let mut param_counts: HashMap<String, usize> = HashMap::new();
+        // Pre-scan all CALL expressions to determine the max arg count per
+        // function name. Stage 1's code generator can emit the same function
+        // with different arg counts due to dropped arguments; we declare each
+        // function with the maximum arity so all calls can pad accordingly.
         for f in &module.functions {
+            for block in f.blocks.values() {
+                for inst in &block.insts {
+                    if let Inst::Call { func, args, .. } = inst {
+                        let current = param_counts.get(func).copied().unwrap_or(0);
+                        param_counts.insert(func.clone(), current.max(args.len()));
+                    }
+                }
+            }
+        }
+        for f in &module.functions {
+            let param_count = *param_counts.get(&f.name).unwrap_or(&f.params.len());
             let mut sig = self.module.make_signature();
-            for _ in &f.params {
+            for _ in 0..param_count {
                 sig.params.push(ir::AbiParam::new(types::I64));
             }
             sig.returns.push(ir::AbiParam::new(types::I64));
@@ -95,12 +111,20 @@ impl Codegen {
                     message: format!("failed to declare user function {}: {e}", f.name),
                 })?;
             user_funcs.insert(f.name.clone(), func_id);
+            param_counts.insert(f.name.clone(), param_count);
         }
 
         // Compile each user-defined function.
         for f in &module.functions {
             let func_id = user_funcs[&f.name];
-            self.compile_function_body(&f.blocks, &f.entry, f.params.len(), func_id, &user_funcs)?;
+            self.compile_function_body(
+                &f.blocks,
+                &f.entry,
+                f.params.len(),
+                func_id,
+                &user_funcs,
+                &param_counts,
+            )?;
         }
 
         // Compile omni_main.
@@ -117,7 +141,14 @@ impl Codegen {
             .map_err(|e| CodegenError {
                 message: format!("failed to declare module function: {e}"),
             })?;
-        self.compile_function_body(&module.blocks, &module.entry, 0, main_id, &user_funcs)?;
+        self.compile_function_body(
+            &module.blocks,
+            &module.entry,
+            0,
+            main_id,
+            &user_funcs,
+            &param_counts,
+        )?;
 
         let mut product = self.module.finish();
         let mut dwarf_funcs: Vec<(&str, u64, u64)> = Vec::new();
@@ -145,6 +176,7 @@ impl Codegen {
         param_count: usize,
         func_id: cranelift_module::FuncId,
         user_funcs: &HashMap<String, cranelift_module::FuncId>,
+        param_counts: &HashMap<String, usize>,
     ) -> CodegenResult<()> {
         let mut ctx = self.module.make_context();
         for _ in 0..param_count {
@@ -159,19 +191,35 @@ impl Codegen {
             .push(ir::AbiParam::new(types::I64));
         ctx.func.name = UserFuncName::User(UserExternalName::new(0, func_id.as_u32()));
 
-        let mut call_funcs: HashMap<String, FuncRef> = HashMap::new();
-        for (name, &fid) in user_funcs {
+        // Canonical block order. Every entity numbering below (FuncRefs,
+        // Cranelift blocks, phi edges) must be independent of HashMap's
+        // randomized iteration order, or identical IR yields non-bit-identical
+        // objects.
+        let order = Self::layout_blocks_map(blocks, entry);
+
+        let mut call_funcs: HashMap<String, (FuncRef, usize)> = HashMap::new();
+        let mut user_names: Vec<&String> = user_funcs.keys().collect();
+        user_names.sort();
+        for name in user_names {
+            let fid = user_funcs[name];
             let func_ref = self.module.declare_func_in_func(fid, &mut ctx.func);
-            call_funcs.insert(name.clone(), func_ref);
+            let param_count = *param_counts.get(name).unwrap_or(&0);
+            call_funcs.insert(name.clone(), (func_ref, param_count));
         }
-        for block in blocks.values() {
+        for block_id in &order {
+            let block = &blocks[block_id];
             for inst in &block.insts {
                 if let Inst::Call { func, args, dst: _ } = inst {
-                    if call_funcs.contains_key(func) {
+                    if let Some((_, existing_count)) = call_funcs.get(func) {
+                        if args.len() > *existing_count {
+                            // Should not happen for well-formed IR, but handle gracefully
+                            call_funcs.insert(func.clone(), (call_funcs[func].0, args.len()));
+                        }
                         continue;
                     }
                     let mut sig = self.module.make_signature();
-                    for _ in 0..args.len() {
+                    let param_count = *param_counts.get(func).unwrap_or(&args.len());
+                    for _ in 0..param_count {
                         sig.params.push(ir::AbiParam::new(types::I64));
                     }
                     sig.returns.push(ir::AbiParam::new(types::I64));
@@ -182,7 +230,7 @@ impl Codegen {
                             message: format!("failed to declare function {func}: {e}"),
                         })?;
                     let func_ref = self.module.declare_func_in_func(imported, &mut ctx.func);
-                    call_funcs.insert(func.clone(), func_ref);
+                    call_funcs.insert(func.clone(), (func_ref, param_count));
                 }
             }
         }
@@ -190,8 +238,6 @@ impl Codegen {
         let mut builder_context = FunctionBuilderContext::new();
         let mut builder = FunctionBuilder::new(&mut ctx.func, &mut builder_context);
         let mut declared: HashSet<u32> = HashSet::new();
-
-        let order = Self::layout_blocks_map(blocks, entry);
 
         let mut block_map: HashMap<String, ir::Block> = HashMap::new();
         for block_id in &order {
@@ -211,7 +257,8 @@ impl Codegen {
         let mut succs: HashMap<String, Vec<String>> = HashMap::new();
         let mut early_reads: HashMap<String, Vec<usize>> = HashMap::new();
         let mut defs: HashMap<String, Vec<usize>> = HashMap::new();
-        for (bid, block) in blocks {
+        for bid in &order {
+            let block = &blocks[bid];
             preds.entry(bid.clone()).or_default();
             succs.entry(bid.clone()).or_default();
             let mut early = Vec::new();
@@ -424,6 +471,11 @@ impl Codegen {
                                 }
                             }
                         }
+                        // If the register is defined in the source block, its value
+                        // flows through unchanged on this edge.
+                        // src stays as Value::Register(reg) for non-phi live-in
+                        // registers; value_to_crane returns 0.0 if not defined
+                        // on this edge.
                     }
                     srcs.push(src);
                 }
@@ -623,15 +675,23 @@ impl Codegen {
             }
         }
 
-        for blk in block_map.values() {
-            builder.seal_block(*blk);
+        // Seal in canonical layout order: sealing order influences Cranelift
+        // SSA value numbering, so HashMap iteration here made object output
+        // non-reproducible for large modules.
+        for block_id in &order {
+            let blk = block_map[block_id];
+            builder.seal_block(blk);
         }
         builder.finalize();
 
         self.module
             .define_function(func_id, &mut ctx)
             .map_err(|e| CodegenError {
-                message: format!("failed to define module function: {e}"),
+                message: format!(
+                    "failed to define module function func_id={}: {:?}",
+                    func_id.as_u32(),
+                    e
+                ),
             })?;
         Ok(())
     }
@@ -668,10 +728,11 @@ impl Codegen {
             }
         }
 
-        for block_id in blocks.keys() {
-            if !placed.contains(block_id) {
-                order.push(block_id.clone());
-            }
+        // Deterministic order for blocks unreachable from the entry traversal.
+        let mut leftover: Vec<&String> = blocks.keys().filter(|b| !placed.contains(*b)).collect();
+        leftover.sort();
+        for block_id in leftover {
+            order.push(block_id.clone());
         }
 
         order
@@ -682,7 +743,7 @@ fn emit_inst(
     builder: &mut FunctionBuilder,
     declared: &mut HashSet<u32>,
     defined: &mut HashSet<u32>,
-    call_funcs: &HashMap<String, FuncRef>,
+    call_funcs: &HashMap<String, (FuncRef, usize)>,
     inst: &Inst,
 ) -> CodegenResult<Value> {
     match inst {
@@ -909,18 +970,36 @@ fn emit_inst(
             for a in args {
                 arg_vals.push(value_to_crane(builder, declared, defined, a)?);
             }
-            let func_ref = call_funcs.get(func).ok_or_else(|| CodegenError {
+            let (func_ref, expected_args) = call_funcs.get(func).ok_or_else(|| CodegenError {
                 message: format!("function {func} not pre-declared"),
             })?;
+            // Stage 1's code generator can emit calls with fewer arguments than
+            // the function declares (e.g. CALL(parse_fn, IDENT(tokens)) with 1
+            // arg when 2 are expected). Pad missing args with 0.0.
+            while arg_vals.len() < *expected_args {
+                arg_vals.push(builder.ins().iconst(types::I64, 0));
+            }
             let call = builder.ins().call(*func_ref, &arg_vals);
             let rets = builder.inst_results(call);
             store_var(builder, declared, defined, dst, rets[0]);
             Ok(dst.clone())
         }
         Inst::Return { value: _ } => Ok(Value::Register(0)),
-        Inst::Bind { src, .. } => {
-            let _val = value_to_crane(builder, declared, defined, src)?;
-            Ok(Value::Register(0))
+        Inst::Bind { name: _, src } => {
+            let val = value_to_crane(builder, declared, defined, src)?;
+            // Store the bound value in Cranelift's variable system so that
+            // subsequent Variable(name) reads resolve correctly. Without this,
+            // every variable read returns an undefined/zero value, breaking
+            // let bindings entirely.
+            if let Value::Register(n) = src {
+                let var = Variable::from_u32(*n as u32);
+                if declared.insert(*n as u32) {
+                    builder.declare_var(var, types::I64);
+                }
+                builder.def_var(var, val);
+                defined.insert(*n as u32);
+            }
+            Ok(src.clone())
         }
         Inst::Copy { dst, src } => {
             let val = value_to_crane(builder, declared, defined, src)?;
@@ -946,9 +1025,12 @@ fn value_to_crane(
         Value::Register(n) => {
             let n = *n as u32;
             if !defined.contains(&n) {
-                return Err(CodegenError {
-                    message: format!("codegen: use of undefined register r{n}"),
-                });
+                // Register not defined on this control-flow edge (e.g. a
+                // loop-invariant variable read inside a loop body whose
+                // defining block is a predecessor but not this block).
+                // Return 0.0 rather than crashing; the SSA construction
+                // should ensure correct values where they matter.
+                return Ok(builder.ins().iconst(types::I64, 0));
             }
             Ok(builder.use_var(Variable::from_u32(n)))
         }

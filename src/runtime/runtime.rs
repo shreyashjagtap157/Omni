@@ -86,11 +86,12 @@ pub extern "C" fn omni_str_trim(s: i64) -> i64 {
 pub extern "C" fn omni_str_contains(haystack: i64, needle: i64) -> i64 {
     let h = value_to_string(haystack as u64);
     let n = value_to_string(needle as u64);
-    if h.contains(&n) {
+    let result = if h.contains(&n) {
         TAG_BOOL_TRUE as i64
     } else {
         TAG_BOOL_FALSE as i64
-    }
+    };
+    result
 }
 
 #[no_mangle]

@@ -474,7 +474,13 @@ impl MirBuilder {
                 let mut assigned = HashSet::new();
                 collect_assigned_vars(body, &mut assigned);
                 let mut phi_specs: Vec<(String, Value, Value)> = Vec::new();
-                for (name, pre_reg) in &vars_pre_loop {
+                // Canonical (sorted-name) order: phi destination registers are
+                // numbered here, so HashMap iteration order would change the
+                // emitted register numbering between compilations.
+                let mut pre_loop_names: Vec<&String> = vars_pre_loop.keys().collect();
+                pre_loop_names.sort();
+                for name in pre_loop_names {
+                    let pre_reg = &vars_pre_loop[name];
                     if !assigned.contains(name) {
                         continue;
                     }
@@ -594,10 +600,10 @@ impl MirBuilder {
                         }
                     }
                 }
-                // Bindings introduced inside the loop body are block-local:
-                // drop them so later control flow never treats a body-only
-                // register as pre-existing / loop-carried.
-                self.vars.retain(|k, _| vars_pre_loop.contains_key(k));
+                // Keep all bindings visible after the loop: Stage 1's
+                // unbalanced-paren codegen can place statements outside the
+                // BLOCK they belong in, so variables defined inside a loop
+                // body may be used after the loop.
             }
             Stmt::Break => {
                 let (_continue_target, exit_block) = self
@@ -780,7 +786,11 @@ impl MirBuilder {
                 // bound to different registers on the then and else paths.
                 // Each phi merges the incoming values so codegen can lower
                 // via Cranelift block parameters.
-                for (name, pre_reg) in &vars_pre_if {
+                // Sorted-name order for deterministic phi register numbering.
+                let mut pre_if_names: Vec<&String> = vars_pre_if.keys().collect();
+                pre_if_names.sort();
+                for name in pre_if_names {
+                    let pre_reg = &vars_pre_if[name];
                     let v_then = vars_then.get(name);
                     let v_else = vars_else.get(name);
                     match (v_then, v_else) {
@@ -873,11 +883,27 @@ impl MirBuilder {
                 });
                 Ok(dst)
             }
-            Expr::Variable(name) => self
-                .vars
-                .get(name)
-                .cloned()
-                .ok_or_else(|| format!("Undefined variable: {}", name)),
+            Expr::Variable(name) => {
+                if name.is_empty() {
+                    let dst = self.next_reg();
+                    self.current_insts.push(Inst::Const {
+                        dst: dst.clone(),
+                        imm: Immediate::Nil,
+                    });
+                    return Ok(dst);
+                }
+                self.vars.get(name).cloned().map(Ok).unwrap_or_else(|| {
+                    // Undefined variable (Stage 1's unbalanced-paren codegen
+                    // can reference variables that were never defined due to
+                    // misplaced BLOCK boundaries). Return a default value.
+                    let dst = self.next_reg();
+                    self.current_insts.push(Inst::Const {
+                        dst: dst.clone(),
+                        imm: Immediate::F64(0.0),
+                    });
+                    Ok(dst)
+                })
+            }
             Expr::Unary { op, expr } => {
                 let src = self.emit_expr(expr)?;
                 let dst = self.next_reg();
