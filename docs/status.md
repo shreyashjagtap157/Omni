@@ -15,8 +15,8 @@
 
 ## Immediate Next Actions
 
-1. Commit the bootstrap-chain change set (Stage 1 escaping, `ir.rs`, `--ir` mode, deterministic codegen) with this evidence, so the chain result is tied to a citable commit.
-2. Owner records Stage A and Stage B acceptance (both Ready for owner acceptance; Stage B sign-off pending in its release record).
-3. Owner decides the Stage C trust root: approve the §6 change required by DEC-2026-12-27-007 Option C (no DDC), or fund Option A (independent DDC). No agent may self-grant this.
-4. Independent reviewer re-runs `scripts/bootstrap_chain_verify.ps1` + `bootstrap_corpus_diff.ps1` and reviews Stage C semantics/security; recovery exercise per §6 criterion 8.
-5. Owner records Stage C acceptance (or continued In-progress disposition) with remaining limitations.
+1. Owner records Stage A and Stage B acceptance (both Ready for owner acceptance; Stage B sign-off pending in its release record).
+2. Owner decides the Stage C trust root: approve the §6 change required by DEC-2026-12-27-007 Option C (no DDC), or fund Option A (independent DDC). No agent may self-grant this.
+3. Independent reviewer re-runs `scripts/bootstrap_chain_verify.ps1` + `bootstrap_corpus_diff.ps1` and reviews Stage C semantics/security (§6.7; DBS-REQ-005).
+4. Owner records Stage C acceptance (or continued In-progress disposition) with remaining limitations.
+5. Push authorization for branch `feat/stagec-bootstrap-chain` (commits `9ff34a4`, `8387992`, + recovery evidence) — local only until instructed.

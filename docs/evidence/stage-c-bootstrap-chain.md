@@ -14,7 +14,7 @@
 ## Source revision
 
 - Repository HEAD at verification: `0df9f10bca54d60bf12def25a4a0a7b4e6684174d0290fcc2b55b1e99069e15f`
-- Verification ran against the uncommitted working tree (Stage 1 transport escaping, `src/compiler/src/ir.rs`, `--ir` CLI mode, deterministic phi/block ordering in `mir.rs`/`codegen.rs`). The change set must be committed before this evidence can be tied to a citable commit.
+- Verification ran against the change set subsequently committed as `9ff34a4` (Stage 1 transport escaping, `src/compiler/src/ir.rs`, `--ir` CLI mode, deterministic phi/block ordering in `mir.rs`/`codegen.rs`) on branch `feat/stagec-bootstrap-chain`. Follow-up fallback disposition: `8387992`.
 
 ## Toolchain / environment
 
@@ -58,12 +58,12 @@ Linked `s2.exe`/`s3.exe` hashes differ (`C8BB80FB…` vs `E457432E…`): PE link
 
 ## Limitations and open §6 criteria (not claimed as passed)
 
-- **Criterion 1 (Stage 0 rebuild/recovery):** Stage 0 rebuilds from the committed tree with pinned Cargo dependencies, but no standalone recovery exercise was performed.
+- **Criterion 1 (Stage 0 rebuild/recovery):** demonstrated by the recovery exercise below (fresh build of Stage 0 from commit `9ff34a4` in a clean worktree with no Stage 1/2/3 artifacts present). Recovery of the wider infrastructure (repository host, CI, signing) remains out of scope and untested.
 - **Criterion 2 (recorded inputs):** recorded above; environment is a single Windows host. No second-platform reproduction yet.
 - **Criterion 5 (independent test generation):** corpus exists in-repo; no independently generated test corpus was used. Shared-implementation correlated-failure risk remains.
 - **Criterion 6 (DDC / trust analysis):** not performed. DEC-2026-12-27-007 selects Option C (documented trust assumption without DDC), which per §4.1/§6 requires an owner-approved goal change before it can support a Stage C acceptance claim. **Owner decision required.**
 - **Criterion 7 (independent reproduction):** procedure is scripted (`bootstrap_chain_verify.ps1`), but no independent reviewer has re-run it.
-- **Criterion 8 (recovery demonstration):** not demonstrated.
+- **Criterion 8 (recovery demonstration):** demonstrated 2027-01-01 — see Recovery exercise below.
 - **Criterion 9 (known limitations):** Stage 1 self-parse takes ~4.3 minutes (O(n²) string cloning in the runtime). Stage 1 emits s-expression IR consumed by Stage 0's `--ir` mode; it is not yet a standalone executable-producing compiler.
 
 **Masking-fallback disposition (2027-01-01, follow-up to commit `9ff34a4`):**
@@ -71,6 +71,31 @@ Linked `s2.exe`/`s3.exe` hashes differ (`C8BB80FB…` vs `E457432E…`): PE link
 - `codegen.rs` missing call arguments padded with `0`: **removed**, now an arity error. Same verification as above.
 - `codegen.rs` undefined register → `0`: **retained as a documented limitation** (DBS-REQ-007). Removing it was tested and rejects well-formed programs (`use of undefined register r289` on the `lex_char` entry → `while_header` edge, in both direct and IR compilation) because transitive liveness threading does not yet cover every loop-header edge. It must be removed only together with that threading fix, gated on a successful strict compile of `src/bootstrap/omni_stage1.omni`.
 - **Owner acceptance:** not recorded. This evidence supports, but does not by itself grant, Stage C acceptance under §7.
+
+## Recovery exercise (§6 criterion 8, 2027-01-01)
+
+Trusted starting point: commit `9ff34a4` (branch `feat/stagec-bootstrap-chain`) =
+repository source + pinned Cargo toolchain (rustc/cargo 1.101.0). No Stage 1/2/3
+artifacts, object files, or prior build outputs were present or reused.
+
+Procedure:
+
+```powershell
+git worktree add target/recovery-wt 9ff34a4
+powershell -ExecutionPolicy Bypass -File target/recovery-wt/scripts/bootstrap_chain_verify.ps1 -WorkDir target/recovery-chain
+# (script builds Stage 0 from the worktree source into the worktree's own target/, then runs Stages 1-3)
+```
+
+Observed: **PASS**, reproducing the primary hashes exactly from the clean starting point:
+
+- ir1=ir2=ir3 = `1406821A0D9AF6C6EED6233C328DA90B547372C8A68CF2439240C3B33E884A87` (31,422 bytes)
+- s2.o=s3.o = `7B0E6BDC3676F9A78144ACCF74B9896F6EC09A428A5EEF395489870EEEB7B735`
+
+Interpretation: loss or compromise of every later-stage artifact is recoverable by
+rebuilding Stage 0 from the committed source and re-running the chain; the regenerated
+artifacts are bit-identical to the recorded evidence. This exercise was performed by the
+same agent/environment as the primary run, so it evidences recoverability, not
+independence (criterion 7 still requires an independent reviewer).
 
 ## Reproduction
 
