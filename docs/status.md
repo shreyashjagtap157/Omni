@@ -15,6 +15,6 @@
 
 ## Immediate Next Actions
 
-1. Appoint independent reviewer (profile: distinct from authoring agent/host; re-runs `bootstrap_chain_verify.ps1` + `bootstrap_corpus_diff.ps1`, reviews Stage C semantics/security; DBS-REQ-005) — owner accepted Stage C with this item disclosed as pending.
+1. Independent reviewer **appointed 2027-01-01** (separate agent execution distinct from authoring path; shared-model limitation disclosed in evidence): clean-checkout re-run of `bootstrap_chain_verify.ps1` + `bootstrap_corpus_diff.ps1` in progress; DBS-REQ-005 closes when its report is filed in `docs/evidence/`.
 2. Fix loop-header liveness threading, then remove the undefined-register fallback (DBS-REQ-007), gated on strict compile of `omni_stage1.omni`.
-3. Post-Stage-C maintenance charter per goal §13 (supported editions, security response, compatibility, DDC as future goal).
+3. Post-Stage-C maintenance charter **created** (`docs/maintenance-charter.md`, §13).
