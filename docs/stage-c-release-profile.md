@@ -9,9 +9,10 @@
 3. **DDC Differential Probe:** `src/bootstrap/ddc_probe.omni` produced identical output (`60.0`) under Stage 0 (`omni-compile --run`) and `python src/interpret.py`.
 
 ## Remaining for Full Stage C Acceptance
-- Owner trust-root decision: DEC-2026-12-27-007 Option C (no DDC) requires an owner-approved §6 change; Option A (independent DDC) not yet funded.
-- Independent review and reproduction of the bootstrap chain (`scripts/bootstrap_chain_verify.ps1`), plus recovery demonstration (§6.8).
-- Owner acceptance.
+- Owner trust-root decision: **approved 2027-01-01** — DEC-2026-12-27-007 Option C + goal patch 2.3.1 (§6 criterion 6 amendment).
+- Stage 2 & Stage 3 verified (below). Recovery demonstrated 2027-01-01 (evidence record).
+- Independent reviewer re-run pending appointment (DBS-REQ-005); owner accepted 2027-01-01 with this limitation disclosed.
+- Owner acceptance: **recorded 2027-01-01** (see `docs/status.md`).
 
 ## Update 2027-01-01
-Stage 2 & Stage 3 self-compilation with bit-identical IR and object payloads verified (EV-STAGEC-2027-01-01-001, `docs/evidence/stage-c-bootstrap-chain.md`): ir1=ir2=ir3 SHA256 `1406821A…884A87`; s2.o=s3.o SHA256 `7B0E6BDC…EEEB7B735`; s1-vs-s2 corpus differential 8/8 identical. Stage C remains **In progress** pending the items above.
+Stage 2 & Stage 3 self-compilation with bit-identical IR and object payloads verified (EV-STAGEC-2027-01-01-001, `docs/evidence/stage-c-bootstrap-chain.md`): ir1=ir2=ir3 SHA256 `1406821A…884A87`; s2.o=s3.o SHA256 `7B0E6BDC…EEEB7B735`; s1-vs-s2 corpus differential 8/8 identical. Stage C **Accepted** by owner sign-off 2027-01-01 (DBS-REQ-005 reviewer appointment pending, disclosed).

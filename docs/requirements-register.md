@@ -99,12 +99,12 @@ Identifier prefix taxonomy as per §2.1:
 | DBS-REQ-001 | Stage 2/Stage 3 self-parse IR and object payloads bit-identical for identical inputs (§6.3) | Accepted | Implemented | Passed | Mandatory |
 | DBS-REQ-002 | Self-hosted compiler observational equivalence with Stage 0 over declared corpus (§6.4) | Accepted | Implemented | Passed | Mandatory |
 | DBS-REQ-003 | Reproducible object payloads: repeated Stage 0 compilations are bit-identical (§3) | Accepted | Implemented | Passed | Mandatory |
-| DBS-REQ-004 | Bootstrap trust analysis incl. DDC or owner-approved equivalent (§6.6) | Accepted | In progress | Blocked | Mandatory |
+| DBS-REQ-004 | Bootstrap trust analysis incl. DDC or owner-approved equivalent (§6.6) | Accepted | Implemented | Passed | Mandatory |
 | DBS-REQ-005 | Independent reproduction of bootstrap chain in clean environment (§6.7) | Accepted | Implemented | In progress | Mandatory |
 | DBS-REQ-006 | Recovery from failed/compromised later stage demonstrated (§6.8) | Accepted | Implemented | Passed | Mandatory |
 | DBS-REQ-007 | Undefined-register codegen fallback removed once liveness threading covers all loop-header edges | Accepted | Deferred | Blocked | Mandatory |
 
-Stage C evidence: `docs/evidence/stage-c-bootstrap-chain.md` (EV-STAGEC-2027-01-01-001). DBS-REQ-004 remains Blocked pending the owner trust-root decision in DEC-2026-12-27-007 (Option C requires an owner-approved §6 change); a blocked verification is not converted to Passed by risk acceptance.
+Stage C evidence: `docs/evidence/stage-c-bootstrap-chain.md` (EV-STAGEC-2027-01-01-001). DBS-REQ-004 discharged 2027-01-01 by owner approval of DEC-2026-12-27-007 Option C + goal patch 2.3.1 (documented trust assumption without DDC; DDC not claimed). DBS-REQ-005 remains In progress: independent-reviewer re-run pending appointment (owner accepted Stage C with this limitation disclosed). DBS-REQ-007 remains Blocked/Deferred.
 
 ---
-*Owner acceptance: record acceptance of Stage A and Stage B specification, evidence, and remaining limitations.*
+*Owner acceptance: Stage A, Stage B, and Stage C accepted by owner sign-off 2027-01-01 (see `docs/status.md`); residual limitations DBS-REQ-005/007 carried forward.*

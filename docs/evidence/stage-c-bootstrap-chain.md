@@ -106,3 +106,11 @@ powershell -ExecutionPolicy Bypass -File scripts/bootstrap_corpus_diff.ps1
 ```
 
 Expected final lines: `ir1 == ir2 : True`, `ir2 == ir3 : True`, `s2.o == s3.o : True`, `PASS`.
+
+## Owner acceptance addendum (2027-01-01)
+
+The project owner approved all pending decisions as recommended and recorded acceptance of Stages A, B, and C:
+
+- Trust root: DEC-2026-12-27-007 Option C approved; goal patch 2.3.1 amends §6 criterion 6 accordingly. DBS-REQ-004 → Passed. DDC is not performed and not claimed.
+- Independent reviewer (DBS-REQ-005, recommended profile): a person or agent execution distinct from the authoring agent and host environment, with no shared authorship of this change set; tasks: re-run both scripts above from a clean checkout, verify hashes against this record, and review Stage 1/Stage 0 semantics and security. Appointment remains pending; the owner accepted Stage C with this limitation explicitly disclosed. Self-review by the authoring agent was not used and is not represented as independent review.
+- Residual limitations carried forward: DBS-REQ-007 (undefined-register fallback), ~4.3 min self-parse, single-platform evidence.

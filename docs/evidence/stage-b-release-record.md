@@ -1,7 +1,7 @@
 # Stage B Release & Assurance Record
 
 **Date:** 2026-12-28
-**Status:** Ready for owner acceptance (aligned with `docs/status.md`)
+**Status:** Accepted (owner sign-off 2027-01-01; aligned with `docs/status.md`)
 **Profile:** [stage-b-release-profile.md](../stage-b-release-profile.md)
 
 ## 1. Build & Verification Evidence
@@ -21,7 +21,7 @@
 - **Security Review & Fuzzing:** Threat model (`threat-model.md`) and disclosure policy (`SECURITY.md`) exist; `stage_b_fuzz.rs` passes as a Rust test harness; coverage-guided `cargo-fuzz` verified in remote Linux CI `fuzz-smoke` (925k/642k/615k runs, no crashes); not run locally on Windows MSVC
 - **Accessibility & i18n:** `accessibility-i18n-baseline.md` exists; formal accessibility evaluation recorded; localized diagnostics Deferred from Stage B
 - **Reproducibility & Release Workflow:** `.github/workflows/release.yml` configured; CI release run `v0.1.0-alpha` completed successfully (GitHub Actions run 52138125036) — all 6 binaries built and packaged, checksums signed with Cosign, SBOM generated (`sbom-cargo-metadata.json`), build provenance attested, GitHub Release created with all assets; local bit-identical reproducibility verified across two clean `cargo clean && cargo build --release` builds
-- **Owner Acceptance:** Pending (Stage B is Ready for acceptance)
+- **Owner Acceptance:** Accepted 2027-01-01 (owner sign-off recorded in `docs/status.md`)
 
 ## 4. Deferred Capabilities
 

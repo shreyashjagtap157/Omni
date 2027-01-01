@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-28
 **Governing Charter:** `docs/omni-perpetual-goal.md` (v2.3.0, §7 Stage B)
-**Status:** **Ready for owner acceptance** (aligned with `docs/status.md` and `docs/evidence/stage-b-release-record.md`)
+**Status:** **Accepted** (owner sign-off 2027-01-01; aligned with `docs/status.md` and `docs/evidence/stage-b-release-record.md`)
 
 ---
 
@@ -33,7 +33,7 @@
 
 ## 3. Owner Acceptance Sign-Off
 
-- **Owner:** **Pending** (Stage B remains In progress until owner records acceptance).
+- **Owner:** **Accepted 2027-01-01** (owner sign-off recorded in `docs/status.md`).
 
 ---
 
