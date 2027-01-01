@@ -15,6 +15,6 @@
 
 ## Immediate Next Actions
 
-1. Independent reviewer re-run **complete 2027-01-01** (separate agent execution, clean worktree at `b9490b5`): chain + corpus PASS, hashes reproduced; one defect found (lib test depended on uncommitted generated artifact) and fixed. Report: `docs/evidence/stage-c-independent-review.md`. DBS-REQ-005 → Passed (shared-model limitation disclosed).
+1. Independent reviewer re-run **complete 2027-01-01** (separate agent execution, clean worktree at `b9490b5`): chain + corpus PASS, hashes reproduced; one defect found (lib test depended on uncommitted generated artifact) and fixed. Report: `docs/evidence/stage-c-independent-review.md`. DBS-REQ-005 → Passed (shared-model limitation disclosed). **Different-vendor re-run appointed 2027-01-01** (DeepSeek-family model, clean worktree at `cd94ecb`, zero-spend tier); report pending. Human reproduction packet: `docs/evidence/REVIEW-HANDOFF.md`.
 2. ~~Fix loop-header liveness threading, then remove the undefined-register fallback (DBS-REQ-007)~~ **Done 2027-01-01** (MIR loop-scope retention removed; dominator-filtered block parameters; strict compile green).
 3. Post-Stage-C maintenance charter **created** (`docs/maintenance-charter.md`, §13).
