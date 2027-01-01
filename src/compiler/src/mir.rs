@@ -885,24 +885,16 @@ impl MirBuilder {
             }
             Expr::Variable(name) => {
                 if name.is_empty() {
-                    let dst = self.next_reg();
-                    self.current_insts.push(Inst::Const {
-                        dst: dst.clone(),
-                        imm: Immediate::Nil,
-                    });
-                    return Ok(dst);
+                    return Err("undefined variable: empty name".to_string());
                 }
-                self.vars.get(name).cloned().map(Ok).unwrap_or_else(|| {
-                    // Undefined variable (Stage 1's unbalanced-paren codegen
-                    // can reference variables that were never defined due to
-                    // misplaced BLOCK boundaries). Return a default value.
-                    let dst = self.next_reg();
-                    self.current_insts.push(Inst::Const {
-                        dst: dst.clone(),
-                        imm: Immediate::F64(0.0),
-                    });
-                    Ok(dst)
-                })
+                // Strict: an undefined variable is a compile error, never a
+                // silently substituted 0.0 (goal §8 implementation integrity;
+                // DEC-2026-12-27-009). Malformed Stage 1 IR is rejected here
+                // rather than masked.
+                self.vars
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("Undefined variable: {name}"))
             }
             Expr::Unary { op, expr } => {
                 let src = self.emit_expr(expr)?;

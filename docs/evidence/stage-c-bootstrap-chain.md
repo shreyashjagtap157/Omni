@@ -64,7 +64,12 @@ Linked `s2.exe`/`s3.exe` hashes differ (`C8BB80FB…` vs `E457432E…`): PE link
 - **Criterion 6 (DDC / trust analysis):** not performed. DEC-2026-12-27-007 selects Option C (documented trust assumption without DDC), which per §4.1/§6 requires an owner-approved goal change before it can support a Stage C acceptance claim. **Owner decision required.**
 - **Criterion 7 (independent reproduction):** procedure is scripted (`bootstrap_chain_verify.ps1`), but no independent reviewer has re-run it.
 - **Criterion 8 (recovery demonstration):** not demonstrated.
-- **Criterion 9 (known limitations):** Stage 1 self-parse takes ~4.3 minutes (O(n²) string cloning in the runtime). Stage 1 emits s-expression IR consumed by Stage 0's `--ir` mode; it is not yet a standalone executable-producing compiler. Known masking fallbacks remain in `mir.rs` (undefined variable → `0.0`) and `codegen.rs` (missing call args padded, undefined register → `0.0`); they were not required for the verified corpus/chain inputs but must be dispositioned before any stronger correctness claim.
+- **Criterion 9 (known limitations):** Stage 1 self-parse takes ~4.3 minutes (O(n²) string cloning in the runtime). Stage 1 emits s-expression IR consumed by Stage 0's `--ir` mode; it is not yet a standalone executable-producing compiler.
+
+**Masking-fallback disposition (2027-01-01, follow-up to commit `9ff34a4`):**
+- `mir.rs` undefined variable → `0.0`: **removed**, now a compile error. Verified: lib tests 42/42, loop/recursion conformance 3/3, strict compile of the real 31,422-byte chain IR and of `omni_stage1.omni` both succeed.
+- `codegen.rs` missing call arguments padded with `0`: **removed**, now an arity error. Same verification as above.
+- `codegen.rs` undefined register → `0`: **retained as a documented limitation** (DBS-REQ-007). Removing it was tested and rejects well-formed programs (`use of undefined register r289` on the `lex_char` entry → `while_header` edge, in both direct and IR compilation) because transitive liveness threading does not yet cover every loop-header edge. It must be removed only together with that threading fix, gated on a successful strict compile of `src/bootstrap/omni_stage1.omni`.
 - **Owner acceptance:** not recorded. This evidence supports, but does not by itself grant, Stage C acceptance under §7.
 
 ## Reproduction
