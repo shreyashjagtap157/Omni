@@ -41,7 +41,7 @@ Per goal §5: threat model (`docs/threat-model.md`) and TCB inventory (`docs/tcb
 
 - The bootstrap chain (`scripts/bootstrap_chain_verify.ps1`) is re-run on every change touching `src/bootstrap/`, `src/compiler/src/ir.rs`, MIR/codegen determinism, or the runtime string/array builtins. IR and object-payload hashes are compared against `docs/evidence/stage-c-bootstrap-chain.md`.
 - **DBS-REQ-005** (independent reproduction): reviewer re-runs pending appointment outcome recorded in evidence; until the independent report is filed, Stage C evidence is labeled same-environment reproduced, not independently verified.
-- **DBS-REQ-007** (undefined-register fallback in `codegen.rs`): fix loop-header liveness threading so every live-in register is passed as a block parameter on every edge; gate removal on strict compile of `src/bootstrap/omni_stage1.omni` plus full conformance. Until then the fallback stays explicitly documented in code — never silent.
+- **DBS-REQ-007** (undefined-register fallback in `codegen.rs`): **resolved 2027-01-01** — MIR drops loop-body-only bindings after loops and codegen dominator-filters block parameters, so the fallback was removed and undefined-register reads are strict errors. Regression gate: any change here must keep strict compile of `src/bootstrap/omni_stage1.omni` and chain IR green.
 - Stage 1 self-parse performance (~4.3 min, O(n²) string cloning) is a known limitation; the runtime string model is the tracked constraint, not parser logic.
 - Recovery (§6.8) is re-exercised at least annually and after material infrastructure change (goal §4.1).
 

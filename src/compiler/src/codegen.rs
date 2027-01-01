@@ -394,6 +394,79 @@ impl Codegen {
             }
         }
 
+        // Dominator-based availability filter (DBS-REQ-007): may-liveness can
+        // propagate a register into a block where no definition reaches on
+        // some incoming path (e.g. a value assigned only inside a loop body
+        // and retained after the loop, read by a later phi). Such a register
+        // has no value to pass on the entry edge. Keep a live-in register
+        // only if some defining block dominates this block, or it is a phi
+        // destination of this block.
+        let dom: HashMap<String, HashSet<String>> = {
+            let all: HashSet<String> = order.iter().cloned().collect();
+            let mut dom: HashMap<String, HashSet<String>> = order
+                .iter()
+                .map(|b| {
+                    (
+                        b.clone(),
+                        if b == entry {
+                            HashSet::from([b.clone()])
+                        } else {
+                            all.clone()
+                        },
+                    )
+                })
+                .collect();
+            let mut changed = true;
+            while changed {
+                changed = false;
+                for bid in &order {
+                    if bid == entry {
+                        continue;
+                    }
+                    let ps = preds.get(bid).cloned().unwrap_or_default();
+                    if ps.is_empty() {
+                        continue;
+                    }
+                    let mut new_dom: Option<HashSet<String>> = None;
+                    for p in &ps {
+                        let dp = dom.get(p).cloned().unwrap_or_default();
+                        new_dom = Some(match new_dom {
+                            None => dp,
+                            Some(cur) => cur.intersection(&dp).cloned().collect(),
+                        });
+                    }
+                    let mut set = new_dom.unwrap_or_default();
+                    set.insert(bid.clone());
+                    if dom.get(bid) != Some(&set) {
+                        dom.insert(bid.clone(), set);
+                        changed = true;
+                    }
+                }
+            }
+            dom
+        };
+        let def_blocks_of: HashMap<usize, Vec<String>> = {
+            let mut m: HashMap<usize, Vec<String>> = HashMap::new();
+            for bid in &order {
+                for r in defs.get(bid).into_iter().flatten() {
+                    m.entry(*r).or_default().push(bid.clone());
+                }
+            }
+            m
+        };
+        let available_at = |bid: &str, reg: usize| -> bool {
+            if phi_info
+                .get(bid)
+                .is_some_and(|phis| phis.iter().any(|(dst, _)| *dst == reg))
+            {
+                return true;
+            }
+            let doms = dom.get(bid);
+            def_blocks_of
+                .get(&reg)
+                .is_some_and(|dbs| dbs.iter().any(|db| doms.is_some_and(|d| d.contains(db))))
+        };
+
         // Block parameters for each block: registers live at entry plus phi
         // destinations, in deterministic order.
         let mut block_param_regs: HashMap<String, Vec<usize>> = HashMap::new();
@@ -411,6 +484,7 @@ impl Codegen {
                 .cloned()
                 .unwrap_or_default()
                 .into_iter()
+                .filter(|r| available_at(bid, *r))
                 .collect();
             if let Some(phis) = phi_info.get(bid) {
                 for (dst, _) in phis {
@@ -1030,18 +1104,15 @@ fn value_to_crane(
         Value::Register(n) => {
             let n = *n as u32;
             if !defined.contains(&n) {
-                // KNOWN LIMITATION (dispositioned, not hidden): some live-in
-                // registers are read on an edge whose emitting block does not
-                // define them (e.g. r289 on lex_char entry -> while_header),
-                // because transitive liveness threading does not yet cover
-                // every loop-header edge. Until that threading is complete,
-                // fall back to 0 rather than rejecting well-formed programs
-                // that currently compile and pass all differential tests.
-                // Tracked in docs/evidence/stage-c-bootstrap-chain.md
-                // (DBS-REQ-007); removing this fallback requires fixing the
-                // threading, verified by a strict-mode compile of
-                // src/bootstrap/omni_stage1.omni.
-                return Ok(builder.ins().iconst(types::I64, 0));
+                // Strict (DBS-REQ-007 resolved): live-in registers are
+                // threaded as block parameters only when a definition
+                // dominates the block (dominator filter in
+                // compile_function_body), and loop-body-only bindings no
+                // longer leak past loops in MIR. A read reaching here is a
+                // genuine undefined-register error — never substitute 0.
+                return Err(CodegenError {
+                    message: format!("codegen: use of undefined register r{n}"),
+                });
             }
             Ok(builder.use_var(Variable::from_u32(n)))
         }

@@ -600,10 +600,12 @@ impl MirBuilder {
                         }
                     }
                 }
-                // Keep all bindings visible after the loop: Stage 1's
-                // unbalanced-paren codegen can place statements outside the
-                // BLOCK they belong in, so variables defined inside a loop
-                // body may be used after the loop.
+                // Drop bindings first introduced inside the loop body:
+                // they are not defined on the zero-trip path, and retaining
+                // them fabricates stale registers for later phis/reads
+                // (DBS-REQ-007). Loop-carried variables keep their phi
+                // bindings above; pre-loop bindings remain.
+                self.vars.retain(|k, _| vars_pre_loop.contains_key(k));
             }
             Stmt::Break => {
                 let (_continue_target, exit_block) = self
