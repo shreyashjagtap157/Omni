@@ -122,12 +122,21 @@ jobs:
         with:
           toolchain: stable
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Build compiler
         run: cargo build
         working-directory: src/compiler
 
       - name: Run library tests
         run: cargo test --lib
+        working-directory: src/compiler
+
+      - name: Run conformance suite (differential vs Python interpreter)
+        run: cargo test --test conformance
         working-directory: src/compiler
 
       - name: Compile and run hello (native Linux)
