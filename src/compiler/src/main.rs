@@ -325,6 +325,7 @@ fn main() {
             // -Clink-arg (rustc accepts a single positional input).
             link.arg("-o")
                 .arg(&exe_path)
+                .arg("-Clink-arg=-no-pie")
                 .arg(format!("-Clink-arg={}", main_obj.display()))
                 .arg(format!("-Clink-arg={}", runtime_obj.display()));
             for dep_obj in &dep_objs {
