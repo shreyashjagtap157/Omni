@@ -959,7 +959,14 @@ BLOCK(WHILE(BINOP(<,IDENT(x),IDENT(i)),BLOCK(LET(y,CALL(str_slice,IDENT(x),IDENT
 
     #[test]
     fn test_debug_real_ir_parse() {
-        let text = std::fs::read_to_string("../../target/stage2_ir.txt").unwrap();
+        // Debug aid over a generated artifact (not committed). Skip cleanly
+        // in fresh checkouts instead of failing the suite.
+        let path = "../../target/stage2_ir.txt";
+        if !std::path::Path::new(path).exists() {
+            eprintln!("skipping: {path} not present (generated artifact)");
+            return;
+        }
+        let text = std::fs::read_to_string(path).unwrap();
         match parse_ir(&text) {
             Ok(stmts) => {
                 println!("Total stmts: {}", stmts.len());
