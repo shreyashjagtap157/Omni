@@ -106,3 +106,43 @@ jobs:
       - name: Fuzz compiler pipeline
         run: cargo fuzz run fuzz_compiler -- -max_total_time=20 -rss_limit_mb=2048
         working-directory: src/compiler/fuzz
+
+  linux-execution:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Build compiler
+        run: cargo build
+        working-directory: src/compiler
+
+      - name: Run library tests
+        run: cargo test --lib
+        working-directory: src/compiler
+
+      - name: Compile and run hello (native Linux)
+        run: |
+          ./target/debug/omni-compile tests/validation/01_core/01_01_hello.omni "$RUNNER_TEMP/hello.exe"
+          out=$("$RUNNER_TEMP/hello.exe")
+          echo "output: $out"
+          test "$out" = "Hello, World!"
+
+      - name: Compile and run arithmetic (native Linux)
+        run: |
+          ./target/debug/omni-compile tests/validation/01_core/01_02_arithmetic.omni "$RUNNER_TEMP/arith.exe"
+          out=$("$RUNNER_TEMP/arith.exe")
+          echo "output:"
+          echo "$out"
+          printf '14.0\n7.0\n2.0\n20.0\n' > "$RUNNER_TEMP/expected.txt"
+          echo "$out" > "$RUNNER_TEMP/actual.txt"
+          diff "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/actual.txt"

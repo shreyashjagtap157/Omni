@@ -308,13 +308,28 @@ fn main() {
             eprintln!("error: cannot write {main_obj:?}: {e}");
             process::exit(1);
         });
-        link.arg(&wrapper)
-            .arg("-Clink-arg=/SUBSYSTEM:CONSOLE")
-            .arg(format!("-Clink-arg=/OUT:{}", exe_path))
-            .arg(format!("-Clink-arg={}", main_obj.display()))
-            .arg(format!("-Clink-arg={}", runtime_obj.display()));
-        for dep_obj in &dep_objs {
-            link.arg(format!("-Clink-arg={}", dep_obj.display()));
+        link.arg(&wrapper);
+        #[cfg(windows)]
+        {
+            link.arg("-Clink-arg=/SUBSYSTEM:CONSOLE")
+                .arg(format!("-Clink-arg=/OUT:{}", exe_path))
+                .arg(format!("-Clink-arg={}", main_obj.display()))
+                .arg(format!("-Clink-arg={}", runtime_obj.display()));
+            for dep_obj in &dep_objs {
+                link.arg(format!("-Clink-arg={}", dep_obj.display()));
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            // Unix linkers take plain -o/positional object args (no MSVC
+            // /OUT: or /SUBSYSTEM: flags).
+            link.arg("-o")
+                .arg(&exe_path)
+                .arg(&main_obj)
+                .arg(&runtime_obj);
+            for dep_obj in &dep_objs {
+                link.arg(dep_obj);
+            }
         }
         let link = link.output().expect("failed to run rustc linker");
         let _ = fs::remove_file(&wrapper);
