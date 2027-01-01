@@ -48,6 +48,7 @@ Per goal §5: threat model (`docs/threat-model.md`) and TCB inventory (`docs/tcb
 ## 7. Platform policy
 
 - **Primary:** Windows x86_64 (MSVC) host/target — the configuration all current evidence comes from (native execution on the development host).
+- **Experimental:** Linux x86_64 — cross-compiled ELF objects verified deterministic (`docs/evidence/platform-linux-cross.md`, 2027-01-01); execution not yet evidenced. Promotion requires link+run evidence (native/VM/CI) and conformance on-target.
 - **Secondary/experimental:** any other host/target (e.g. Linux CI runners used for fuzz-smoke) with per-configuration evidence labeled by mode (native/VM/emulation/cross-only) per goal §3. Cross-compilation alone never establishes target execution correctness.
 - New platform claims require the host/target matrix entry, evidence mode, and limitations recorded before being stated.
 
